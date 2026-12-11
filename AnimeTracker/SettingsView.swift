@@ -13,7 +13,7 @@ struct SettingsView: View {
     @State private var pollTask: Task<Void, Never>?
 
     @State private var anilistTokenInput = ""
-    @State private var malTokenInput = 
+    @State private var malTokenInput = ""
 
     private let stremioService = StremioService()
 
