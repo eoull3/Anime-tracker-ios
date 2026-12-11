@@ -81,6 +81,8 @@ struct MyListView: View {
             if !query.isEmpty {
                 let matchesTitle = entry.title.localizedCaseInsensitiveContains(query)
                 let matchesOriginal = entry.originalTitle.localizedCaseInsensitiveContains(query)
+                    || (entry.englishTitle ?? "").localizedCaseInsensitiveContains(query)
+                    || (entry.arabicTitle ?? "").localizedCaseInsensitiveContains(query)
                 if !matchesTitle && !matchesOriginal { return false }
             }
             return true

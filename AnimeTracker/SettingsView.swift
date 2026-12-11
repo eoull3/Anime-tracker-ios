@@ -964,6 +964,15 @@ struct SettingsView: View {
             }
             .padding(.vertical, 4)
 
+            Picker("لغة أسماء الأنمي", selection: $store.titleLanguage) {
+                Text("إنجليزي").tag("english")
+                Text("عربي إن توفر").tag("arabic")
+                Text("الأصلي").tag("original")
+            }
+            Text("الإنجليزي هو الافتراضي، فما تظهر الأسماء بالياباني. البحث في قائمتك يشتغل بكل الصيغ دائمًا.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+
             Picker("منطقة منصات العرض", selection: $store.watchRegion) {
                 Text("السعودية").tag("SA")
                 Text("الإمارات").tag("AE")
@@ -1142,7 +1151,7 @@ struct SettingsView: View {
             HStack {
                 Text("Anitr")
                 Spacer()
-                Text("الإصدار 2.7")
+                Text("الإصدار 2.8")
                     .foregroundColor(.secondary)
             }
             Text("قائمتك ومفاتيحك محفوظة على جهازك فقط.")

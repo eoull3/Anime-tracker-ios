@@ -12,6 +12,10 @@ struct EntryDetailView: View {
     @State private var providers: TMDBWatchRegion?
     @State private var providersLoading = false
     @State private var providersLoaded = false
+    @State private var workInfo: WorkInfo?
+    @State private var workInfoLoading = false
+    @State private var workInfoLoaded = false
+    @State private var showAllCharacters = false
     @State private var expandedSeasons: Set<Int> = []
     @State private var didInitSeasons = false
     @State private var pendingSeasonAction: SeasonAction?
@@ -40,6 +44,7 @@ struct EntryDetailView: View {
         Form {
             headerSection
             storySection
+            workInfoSection
             whereToWatchSection
             nextEpisodeSection
             episodeGridSection
@@ -61,6 +66,7 @@ struct EntryDetailView: View {
                 initExpandedSeasons()
             }
             await loadProviders()
+            await loadWorkInfo()
         }
         .confirmationDialog(
             Text(seasonConfirmTitle),
@@ -347,6 +353,179 @@ struct EntryDetailView: View {
                 }
             }
         }
+    }
+
+
+    // MARK: - Work info («معلومات العمل», Anitr 2.8)
+
+    private func loadWorkInfo() async {
+        guard !workInfoLoaded, !workInfoLoading else { return }
+        workInfoLoading = true
+        workInfo = await store.loadWorkInfo(for: entry)
+        workInfoLoading = false
+        workInfoLoaded = true
+    }
+
+    private var workInfoSection: some View {
+        Section("معلومات العمل") {
+            if workInfoLoading {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("نجيب معلومات العمل والشخصيات…")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+            } else if let info = workInfo {
+                if let date = info.firstAirDate {
+                    factRow(icon: "calendar", label: "تاريخ النزول", value: date)
+                }
+                if let status = info.workStatus {
+                    factRow(icon: "antenna.radiowaves.left.and.right",
+                            label: "حالة العمل", value: status)
+                }
+                if let seasons = info.seasonCount {
+                    factRow(icon: "square.stack.3d.up", label: "المواسم",
+                            value: "\(seasons)")
+                }
+                if let episodes = info.episodeCount {
+                    factRow(icon: "play.rectangle", label: "الحلقات",
+                            value: "\(episodes)")
+                }
+                if !info.studios.isEmpty {
+                    companyRow(title: "الاستوديو", companies: info.studios)
+                }
+                if !info.producers.isEmpty {
+                    companyRow(title: "المنتجون", companies: info.producers)
+                }
+                ForEach(info.staff) { member in
+                    factRow(icon: "person.crop.rectangle",
+                            label: member.role, value: member.name)
+                }
+                if !info.characters.isEmpty {
+                    charactersRow(info.characters)
+                }
+                if let source = info.sourceNote {
+                    Text("البيانات من \(source).")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            } else if workInfoLoaded {
+                Text("ما لقينا معلومات إضافية عن هذا العمل للحين. إذا كان مربوطًا بـ AniList أو TMDB بتظهر هنا الاستوديو والمنتجون والشخصيات.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+
+    private func factRow(icon: String, label: String, value: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundColor(Color.accentColor)
+                .frame(width: 24)
+            Text(label)
+                .foregroundColor(.secondary)
+            Spacer()
+            Text(value)
+                .fontWeight(.semibold)
+                .multilineTextAlignment(.trailing)
+        }
+        .font(.subheadline)
+    }
+
+    private func companyRow(title: String, companies: [WorkInfo.Company]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.caption.bold())
+                .foregroundColor(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(companies) { company in
+                        VStack(spacing: 5) {
+                            AsyncImage(url: company.logoURL.flatMap { URL(string: $0) }) { phase in
+                                switch phase {
+                                case .success(let image):
+                                    image
+                                        .resizable()
+                                        .scaledToFit()
+                                case .failure, .empty:
+                                    Image(systemName: "building.2")
+                                        .foregroundColor(.secondary)
+                                @unknown default:
+                                    Image(systemName: "building.2")
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                            .frame(width: 56, height: 36)
+                            Text(company.name)
+                                .font(.caption2)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                                .frame(width: 76)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func charactersRow(_ characters: [WorkInfo.Character]) -> some View {
+        let visible = showAllCharacters ? characters : Array(characters.prefix(12))
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("الشخصيات الرئيسية")
+                .font(.caption.bold())
+                .foregroundColor(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(visible) { character in
+                        VStack(spacing: 4) {
+                            AsyncImage(url: character.imageURL.flatMap { URL(string: $0) }) { phase in
+                                switch phase {
+                                case .success(let image):
+                                    image
+                                        .resizable()
+                                        .scaledToFill()
+                                case .failure, .empty:
+                                    Image(systemName: "person.crop.square")
+                                        .foregroundColor(.secondary)
+                                @unknown default:
+                                    Image(systemName: "person.crop.square")
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                            .frame(width: 64, height: 84)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            Text(character.name)
+                                .font(.caption2.weight(.semibold))
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                            if let role = character.role {
+                                Text(role)
+                                    .font(.caption2)
+                                    .foregroundColor(Color.accentColor)
+                            }
+                            if let actor = character.voiceActorName {
+                                Text("الصوت: \(actor)")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .frame(width: 84)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            if characters.count > 12 {
+                Button(showAllCharacters ? "عرض أقل" : "عرض كل الشخصيات (\(characters.count))") {
+                    withAnimation { showAllCharacters.toggle() }
+                }
+                .font(.footnote.bold())
+            }
+        }
+        .padding(.vertical, 2)
     }
 
     // MARK: - Where to watch («وين تشاهده», Anitr 2.7)

@@ -95,8 +95,13 @@ enum StremioDeepLink {
     }
 
     /// `imdbId` when it looks like an IMDb id (`tt…`), otherwise a
-    /// non-empty, non-temporary `stremioId`, otherwise nil (search).
-    private static func resolvedId(for entry: AnimeEntry) -> String? {
+    /// non-empty, non-temporary `stremioId`, otherwise the
+    /// AniList/MAL provider id (`anilist:123` / `mal:123`, which
+    /// Stremio anime addons resolve), otherwise nil (search).
+    /// Anitr 2.8: entries imported from AniList/MAL or added from
+    /// Discover often have no IMDb/Stremio id, and used to fall
+    /// back to title search even though a usable id existed.
+    static func resolvedId(for entry: AnimeEntry) -> String? {
         if let imdbId = trimmed(entry.imdbId), imdbId.hasPrefix("tt") {
             return imdbId
         }
@@ -104,7 +109,24 @@ enum StremioDeepLink {
            !stremioId.lowercased().hasPrefix("temp") {
             return stremioId
         }
+        if let anilistId = entry.anilistId {
+            return "anilist:\(anilistId)"
+        }
+        if let malId = entry.malId {
+            return "mal:\(malId)"
+        }
         return nil
+    }
+
+    /// Deep link using an id resolved/enriched by the store
+    /// (e.g. IMDb id fetched from TMDB just before opening).
+    static func url(for entry: AnimeEntry, resolvedId: String) -> URL {
+        let type = entry.mediaKind == "movie" ? "movie" : "series"
+        var path = "stremio:///detail/\(type)/\(encodedPathComponent(resolvedId))"
+        if let video = videoId(for: entry, type: type, id: resolvedId) {
+            path += "/\(encodedPathComponent(video))"
+        }
+        return URL(string: path) ?? searchURL(query: searchQuery(for: entry))
     }
 
     /// Video id of the next unwatched episode, or nil when the entry
@@ -171,7 +193,10 @@ struct StremioPlayButton: View {
     let entry: AnimeEntry
     var compact: Bool = false
 
+    @EnvironmentObject private var store: Store
     @State private var showOpenFailure = false
+    @State private var showSearchFallback = false
+    @State private var resolving = false
 
     var body: some View {
         Button(action: openInStremio) {
@@ -180,6 +205,14 @@ struct StremioPlayButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("شغّل في Stremio")
         .accessibilityHint("يفتح هذا العمل في تطبيق Stremio")
+        .alert("بنفتح البحث في Stremio", isPresented: $showSearchFallback) {
+            Button("افتح البحث") {
+                UIApplication.shared.open(StremioDeepLink.url(for: entry))
+            }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("ما لقينا معرّفًا لهذا العمل (IMDb أو AniList أو MyAnimeList) نفتح به صفحته مباشرة، فبنبحث عنه باسمه في Stremio. صحّح مطابقته من صفحة الأنمي وبيفتح مباشرة بعدها.")
+        }
         .alert("تعذّر فتح Stremio", isPresented: $showOpenFailure) {
             Button("فتح نسخة الويب") {
                 UIApplication.shared.open(StremioDeepLink.webURL(for: entry))
@@ -219,11 +252,23 @@ struct StremioPlayButton: View {
     }
 
     private func openInStremio() {
-        let url = StremioDeepLink.url(for: entry)
-        UIApplication.shared.open(url, options: [:]) { success in
-            guard !success else { return }
-            DispatchQueue.main.async {
-                showOpenFailure = true
+        guard !resolving else { return }
+        resolving = true
+        Task { @MainActor in
+            // Enrich the IMDb id from TMDB when needed so the
+            // episode opens directly instead of title search.
+            let resolved = await store.resolveStremioId(for: entry)
+            resolving = false
+            guard let resolved else {
+                showSearchFallback = true
+                return
+            }
+            let url = StremioDeepLink.url(for: entry, resolvedId: resolved)
+            UIApplication.shared.open(url, options: [:]) { success in
+                guard !success else { return }
+                DispatchQueue.main.async {
+                    showOpenFailure = true
+                }
             }
         }
     }

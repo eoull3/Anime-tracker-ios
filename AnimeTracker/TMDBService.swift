@@ -147,8 +147,10 @@ struct TMDBService {
             apiKey: apiKey,
             queryItems: [URLQueryItem(name: "language", value: "ar-SA")]
         )
-        let needsEnglish = (details.overview ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || (details.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // Always merge the English name (Anitr 2.8): the ar-SA
+        // name falls back to Japanese when no Arabic name exists,
+        // and English is the default display title.
+        let needsEnglish = details.englishName == nil
         if needsEnglish,
            let english: TMDBDetails = try? await fetch(
             path: "/3/tv/\(id)",
@@ -214,8 +216,7 @@ struct TMDBService {
             apiKey: apiKey,
             queryItems: [URLQueryItem(name: "language", value: "ar-SA")]
         )
-        let needsEnglish = (details.overview ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || (details.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let needsEnglish = details.englishName == nil
         if needsEnglish,
            let english: TMDBDetails = try? await fetch(
             path: "/3/movie/\(id)",
@@ -296,6 +297,43 @@ struct TMDBService {
         }
         await MetadataCache.shared.storeMissing(forKey: cacheKey, ttl: 24 * 60 * 60)
         return nil
+    }
+
+    /// Cast/crew credits («الشخصيات» fallback, Anitr 2.8),
+    /// cached 7 days per title.
+    func credits(apiKey: String, id: Int, isMovie: Bool) async throws -> TMDBCredits {
+        let kind = isMovie ? "movie" : "tv"
+        let cacheKey = "tmdb:credits:\(kind):\(id)"
+        if let cached = await MetadataCache.shared.data(forKey: cacheKey),
+           let decoded = try? JSONDecoder().decode(TMDBCredits.self, from: cached) {
+            return decoded
+        }
+        let response: TMDBCredits = try await fetch(
+            path: "/3/\(kind)/\(id)/credits",
+            apiKey: apiKey,
+            queryItems: [URLQueryItem(name: "language", value: "en-US")]
+        )
+        if let encoded = try? JSONEncoder().encode(response) {
+            await MetadataCache.shared.store(encoded, forKey: cacheKey, ttl: 7 * 24 * 60 * 60)
+        }
+        return response
+    }
+
+    /// IMDb id for a TMDB title via external_ids (Anitr 2.8),
+    /// used to open Stremio directly when the entry has none.
+    func imdbId(apiKey: String, id: Int, isMovie: Bool) async throws -> String? {
+        struct ExternalIds: Decodable {
+            var imdbId: String?
+            enum CodingKeys: String, CodingKey { case imdbId = "imdb_id" }
+        }
+        let kind = isMovie ? "movie" : "tv"
+        let response: ExternalIds = try await fetch(
+            path: "/3/\(kind)/\(id)/external_ids",
+            apiKey: apiKey,
+            queryItems: []
+        )
+        let value = response.imdbId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (value?.isEmpty == false) ? value : nil
     }
 
     // MARK: - Networking

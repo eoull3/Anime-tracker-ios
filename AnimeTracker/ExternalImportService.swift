@@ -250,7 +250,7 @@ struct ExternalImportService {
         let romaji = nonEmpty(media.title?.romaji)
         let english = nonEmpty(media.title?.english)
         let native = nonEmpty(media.title?.native)
-        let title = romaji ?? english ?? native ?? "بدون عنوان"
+        let title = english ?? romaji ?? native ?? "بدون عنوان"
 
         var sequels: [Int] = []
         var prequels: [Int] = []
@@ -288,7 +288,7 @@ struct ExternalImportService {
         let mainTitle = nonEmpty(node.title)
         let english = nonEmpty(node.alternativeTitles?.en)
         let japanese = nonEmpty(node.alternativeTitles?.ja)
-        let title = mainTitle ?? english ?? japanese ?? "بدون عنوان"
+        let title = english ?? mainTitle ?? japanese ?? "بدون عنوان"
 
         var sequels: [Int] = []
         var prequels: [Int] = []

@@ -129,6 +129,16 @@ final class Store: ObservableObject {
     @Published var watchRegion: String = "SA" {
         didSet { UserDefaults.standard.set(watchRegion, forKey: Self.watchRegionKey) }
     }
+    /// Display-title language (Anitr 2.8): "english" (default,
+    /// the user does not want Japanese titles) / "arabic" /
+    /// "original". Changing it re-titles the whole list from the
+    /// stored title variants.
+    @Published var titleLanguage: String = "english" {
+        didSet {
+            UserDefaults.standard.set(titleLanguage, forKey: Self.titleLanguageKey)
+            applyTitleLanguage()
+        }
+    }
     /// Home section ids the user hid in Settings (Anitr 2.7).
     @Published var hiddenHomeSections: [String] = [] {
         didSet { UserDefaults.standard.set(hiddenHomeSections, forKey: Self.hiddenHomeSectionsKey) }
@@ -194,6 +204,7 @@ final class Store: ObservableObject {
     private static let interfaceDirectionKey = "interfaceDirection"
     private static let accentColorHexKey = "accentColorHex"
     private static let watchRegionKey = "watchRegion"
+    private static let titleLanguageKey = "titleLanguage"
     private static let hiddenHomeSectionsKey = "hiddenHomeSections"
     private static let recommendationsCacheKey = "recommendationsCacheV1"
     private static let recommendationsCacheDateKey = "recommendationsCacheDateV1"
@@ -255,6 +266,7 @@ final class Store: ObservableObject {
         accentColorHex = UserDefaults.standard.string(forKey: Self.accentColorHexKey)
             ?? AccentTheme.defaultHex
         watchRegion = UserDefaults.standard.string(forKey: Self.watchRegionKey) ?? "SA"
+        titleLanguage = UserDefaults.standard.string(forKey: Self.titleLanguageKey) ?? "english"
         hiddenHomeSections = UserDefaults.standard.stringArray(
             forKey: Self.hiddenHomeSectionsKey) ?? []
         savedFriendList = Self.loadFriendList()
@@ -274,12 +286,42 @@ final class Store: ObservableObject {
                 self?.undoTrackedEpisode(entryId: entryId, episode: episode)
             }
         }
+        // Existing Japanese titles become English on first 2.8
+        // launch when an English variant is already stored.
+        applyTitleLanguage()
         updateWidgetSummary()
         Task { await refreshNotificationStatus() }
     }
 
     var hasTMDBKey: Bool {
         !tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Re-titles every entry from its stored variants according
+    /// to `titleLanguage` (Anitr 2.8). Manual match corrections
+    /// keep their identity; only the display title changes, and
+    /// only when a variant for the chosen language is known.
+    func applyTitleLanguage() {
+        var changed = false
+        for index in entries.indices {
+            let preferred = entries[index].preferredTitle(language: titleLanguage)
+            if preferred != entries[index].title {
+                entries[index].title = preferred
+                changed = true
+            }
+        }
+        if changed { saveEntries() }
+    }
+
+    /// Normalizes one entry's title variants and display title:
+    /// captures an Arabic title before it is replaced, and in
+    /// English mode never leaves a Japanese display title when an
+    /// English/Latin variant is known.
+    func normalizeTitle(of entry: inout AnimeEntry) {
+        if entry.arabicTitle == nil, AnimeEntry.looksArabic(entry.title) {
+            entry.arabicTitle = entry.title
+        }
+        entry.title = entry.preferredTitle(language: titleLanguage)
     }
 
     // MARK: - Persistence
@@ -710,10 +752,21 @@ final class Store: ObservableObject {
            let index = entries.firstIndex(where: { $0.stremioId == stremioId }) {
             return index
         }
-        let title = candidate.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !title.isEmpty,
-           let index = entries.firstIndex(where: {
-               $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == title
+        // Match on any title variant, so a display-title language
+        // change (2.8) never creates a duplicate entry.
+        let candidateTitles = Set(
+            [candidate.title, candidate.originalTitle,
+             candidate.englishTitle ?? "", candidate.arabicTitle ?? ""]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty })
+        if !candidateTitles.isEmpty,
+           let index = entries.firstIndex(where: { entry in
+               let titles = [entry.title, entry.originalTitle,
+                             entry.englishTitle ?? "", entry.arabicTitle ?? ""]
+               return titles.contains {
+                   candidateTitles.contains(
+                       $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+               }
            }) {
             return index
         }
@@ -747,6 +800,7 @@ final class Store: ObservableObject {
     ) -> AnimeEntry {
         guard let index = index(matching: candidate) else {
             var inserted = candidate
+            normalizeTitle(of: &inserted)
             inserted.normalizeProgress()
             entries.append(inserted)
             sortEntries()
@@ -829,6 +883,8 @@ final class Store: ObservableObject {
                 merged.totalEpisodes = existing.totalEpisodes
             }
         }
+        if merged.arabicTitle == nil { merged.arabicTitle = existing.arabicTitle }
+        normalizeTitle(of: &merged)
         if merged.originalTitle.isEmpty { merged.originalTitle = existing.originalTitle }
         if merged.posterPath == nil { merged.posterPath = existing.posterPath }
         if merged.overview.isEmpty { merged.overview = existing.overview }
@@ -1175,8 +1231,12 @@ final class Store: ObservableObject {
         updated.mediaKind = "series"
         updated.matchManuallyCorrected = true
         updated.firstAirYear = details?.firstAirYear
-        updated.englishTitle = details?.englishName
+        updated.englishTitle = details?.englishName ?? updated.englishTitle
+        if let arabic = [details?.name, show.name].compactMap({ $0 }).first(where: { AnimeEntry.looksArabic($0) }) {
+            updated.arabicTitle = arabic
+        }
         updated.title = details?.displayTitle ?? show.displayTitle
+        normalizeTitle(of: &updated)
         let original = details?.originalName ?? show.originalName ?? ""
         if !original.isEmpty { updated.originalTitle = original }
         if let poster = details?.posterPath ?? show.posterPath {
@@ -2592,6 +2652,39 @@ final class Store: ObservableObject {
         )
     }
 
+    /// Best Stremio id for an entry, enriching imdbId from TMDB
+    /// external_ids when missing (Anitr 2.8). Falls back to
+    /// anilist:/mal: provider ids; nil only when the entry truly
+    /// has no identifier, which is the only search case.
+    func resolveStremioId(for entry: AnimeEntry) async -> String? {
+        if let imdbId = entry.imdbId, imdbId.hasPrefix("tt") { return imdbId }
+        if let stremioId = entry.stremioId,
+           !stremioId.lowercased().hasPrefix("temp"), !stremioId.isEmpty {
+            return stremioId
+        }
+        if hasTMDBKey, let tmdbId = entry.tmdbId,
+           let imdbId = try? await tmdbService.imdbId(
+               apiKey: tmdbApiKey, id: tmdbId, isMovie: entry.isMovie),
+           let imdbId {
+            if let index = entries.firstIndex(where: { $0.id == entry.id }) {
+                entries[index].imdbId = imdbId
+                saveEntries()
+            }
+            return imdbId
+        }
+        if let anilistId = entry.anilistId { return "anilist:\(anilistId)" }
+        if let malId = entry.malId { return "mal:\(malId)" }
+        return nil
+    }
+
+    /// «معلومات العمل» (Anitr 2.8): studio/producers, characters
+    /// with Japanese voice actors, director/original creator,
+    /// release date and work status. AniList public data loads
+    /// even without a TMDB key; cached 7 days in the service.
+    func loadWorkInfo(for entry: AnimeEntry) async -> WorkInfo? {
+        await WorkInfoService().load(for: entry, tmdbApiKey: tmdbApiKey)
+    }
+
     /// Fills a missing story/season breakdown on demand when the
     /// detail screen opens (Anitr 2.7): TMDB first (Arabic story,
     /// English fallback inside TMDBService), then Cinemeta, then
@@ -2605,7 +2698,10 @@ final class Store: ObservableObject {
         let needsOverview = updated.overview.trimmingCharacters(
             in: .whitespacesAndNewlines).isEmpty
         let needsSeasons = (updated.seasons ?? []).isEmpty && !updated.isMovie
-        guard needsOverview || needsSeasons || updated.specialsEpisodeCount == nil else {
+        let needsEnglishTitle = (updated.englishTitle ?? "").isEmpty
+            && AnimeEntry.looksJapanese(updated.title)
+        guard needsOverview || needsSeasons || updated.specialsEpisodeCount == nil
+            || needsEnglishTitle else {
             return
         }
 
@@ -2617,6 +2713,15 @@ final class Store: ObservableObject {
                 details = try? await tmdbService.details(apiKey: tmdbApiKey, id: tmdbId)
             }
             if let details {
+                if let english = details.englishName, !english.isEmpty {
+                    updated.englishTitle = english
+                }
+                if updated.arabicTitle == nil,
+                   let arabic = [details.name, details.title].compactMap({ $0 })
+                       .first(where: { AnimeEntry.looksArabic($0) }) {
+                    updated.arabicTitle = arabic
+                }
+                normalizeTitle(of: &updated)
                 if needsOverview, let overview = details.overview, !overview.isEmpty {
                     updated.overview = overview
                 }
@@ -2708,6 +2813,13 @@ final class Store: ObservableObject {
         if merged.episodeRuntimeMinutes == nil {
             merged.episodeRuntimeMinutes = updated.episodeRuntimeMinutes
         }
+        if (merged.englishTitle ?? "").isEmpty {
+            merged.englishTitle = updated.englishTitle
+        }
+        if merged.arabicTitle == nil {
+            merged.arabicTitle = updated.arabicTitle
+        }
+        normalizeTitle(of: &merged)
         merged.normalizeProgress()
         if merged != entries[freshIndex] {
             entries[freshIndex] = merged
@@ -3242,7 +3354,16 @@ final class Store: ObservableObject {
             status = .plan
         }
 
+        let englishCandidate = Self.firstNonEmpty(
+            tmdbDetails?.englishName,
+            (cinemeta?.name).flatMap { AnimeEntry.looksJapanese($0) ? nil : $0 },
+            (item.name).flatMap { AnimeEntry.looksJapanese($0) ? nil : $0 }
+        )
+        let arabicCandidate = [tmdbDetails?.name, tmdbShow?.name, tmdbMovie?.title]
+            .compactMap { $0 }
+            .first { AnimeEntry.looksArabic($0) }
         let title = Self.firstNonEmpty(
+            englishCandidate,
             tmdbDetails?.displayTitle, tmdbShow?.name, tmdbMovie?.title,
             cinemeta?.name, item.name,
             tmdbDetails?.originalName, tmdbShow?.originalName
@@ -3286,7 +3407,8 @@ final class Store: ObservableObject {
             seasons: seasons.isEmpty ? nil : seasons,
             mediaKind: isMovie ? "movie" : "series",
             firstAirYear: tmdbDetails?.firstAirYear ?? tmdbMovie?.releaseYear ?? cinemeta?.releaseYear,
-            englishTitle: tmdbDetails?.englishName
+            englishTitle: englishCandidate,
+            arabicTitle: arabicCandidate
         )
         entry.anilistId = anilistId
         entry.malId = malId

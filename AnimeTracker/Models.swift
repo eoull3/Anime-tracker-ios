@@ -180,6 +180,11 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     /// Season-0 specials count (Anitr 2.7), kept apart from
     /// `seasons` so absolute numbering/mapping never shifts.
     var specialsEpisodeCount: Int?
+    /// Arabic title from TMDB ar-SA when it differs (Anitr 2.8).
+    /// `title` holds the currently preferred display title;
+    /// englishTitle/originalTitle/arabicTitle keep the variants
+    /// so the title-language setting can switch without refetch.
+    var arabicTitle: String?
 
     init(
         id: UUID = UUID(),
@@ -221,7 +226,8 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         hiddenFromTracking: Bool? = nil,
         manuallyRemovedEpisodeNumbers: [Int]? = nil,
         upcomingEpisodes: [UpcomingEpisode]? = nil,
-        specialsEpisodeCount: Int? = nil
+        specialsEpisodeCount: Int? = nil,
+        arabicTitle: String? = nil
     ) {
         self.id = id
         self.tmdbId = tmdbId
@@ -263,6 +269,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         self.manuallyRemovedEpisodeNumbers = manuallyRemovedEpisodeNumbers
         self.upcomingEpisodes = upcomingEpisodes
         self.specialsEpisodeCount = specialsEpisodeCount
+        self.arabicTitle = arabicTitle
         normalizeProgress()
     }
 
@@ -279,7 +286,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         case firstAirYear, englishTitle, matchManuallyCorrected
         case lastAniListUploadFingerprint, lastMALUploadFingerprint
         case hiddenFromTracking, manuallyRemovedEpisodeNumbers, upcomingEpisodes
-        case specialsEpisodeCount
+        case specialsEpisodeCount, arabicTitle
     }
 
     /// Tolerant decoding: every field falls back to a safe default
@@ -331,11 +338,54 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
             [Int].self, forKey: .manuallyRemovedEpisodeNumbers)
         upcomingEpisodes = try container.decodeIfPresent([UpcomingEpisode].self, forKey: .upcomingEpisodes)
         specialsEpisodeCount = try container.decodeIfPresent(Int.self, forKey: .specialsEpisodeCount)
+        arabicTitle = try container.decodeIfPresent(String.self, forKey: .arabicTitle)
         normalizeProgress()
     }
 
     /// Convenience for the optional 2.4 flag.
     var isHiddenFromTracking: Bool { hiddenFromTracking == true }
+
+    /// True when a title is mostly Japanese kana/kanji (TMDB
+    /// ar-SA falls back to the original Japanese name when no
+    /// Arabic name exists — the user wants English instead).
+    static func looksJapanese(_ text: String) -> Bool {
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (0x3040...0x30FF).contains(v) || (0x4E00...0x9FFF).contains(v) {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func looksArabic(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x0600...0x06FF).contains($0.value) }
+    }
+
+    /// Preferred display title for a title-language setting
+    /// ("english" default / "arabic" / "original"), falling back
+    /// through the stored variants and never preferring a
+    /// Japanese title over a Latin one in English mode.
+    func preferredTitle(language: String) -> String {
+        func clean(_ value: String?) -> String? {
+            guard let value else { return nil }
+            let t = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        }
+        let english = clean(englishTitle)
+            ?? (Self.looksJapanese(title) || Self.looksArabic(title) ? nil : clean(title))
+        let arabic = clean(arabicTitle)
+            ?? (Self.looksArabic(title) ? clean(title) : nil)
+        let original = clean(originalTitle)
+        switch language {
+        case "arabic":
+            return arabic ?? english ?? clean(title) ?? "بدون عنوان"
+        case "original":
+            return original ?? english ?? clean(title) ?? "بدون عنوان"
+        default:
+            return english ?? arabic ?? clean(title) ?? "بدون عنوان"
+        }
+    }
 
     /// The exact watched set. Pre-2.3 entries (nil numbers) migrate
     /// to 1...watchedEpisodes, the only assumption the old
@@ -797,6 +847,59 @@ struct TMDBGenre: Codable, Equatable {
     var name: String
 }
 
+/// TMDB production company («المنتجون», Anitr 2.8).
+struct TMDBCompany: Codable, Equatable {
+    var id: Int?
+    var name: String?
+    var logoPath: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case logoPath = "logo_path"
+    }
+}
+
+/// TMDB created_by entry («صانع العمل», Anitr 2.8).
+struct TMDBCreator: Codable, Equatable {
+    var id: Int?
+    var name: String?
+    var profilePath: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case profilePath = "profile_path"
+    }
+}
+
+/// TMDB credits: cast (character + voice actor) and crew
+/// (director / original creator), Anitr 2.8 fallback source.
+struct TMDBCredits: Codable, Equatable {
+    struct CastMember: Codable, Equatable {
+        var name: String?
+        var character: String?
+        var profilePath: String?
+        var order: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case name
+            case character
+            case profilePath = "profile_path"
+            case order
+        }
+    }
+
+    struct CrewMember: Codable, Equatable {
+        var name: String?
+        var job: String?
+        var department: String?
+    }
+
+    var cast: [CastMember]?
+    var crew: [CrewMember]?
+}
+
 struct TMDBDetails: Codable, Identifiable, Equatable {
     var id: Int
     var name: String?
@@ -822,6 +925,10 @@ struct TMDBDetails: Codable, Identifiable, Equatable {
     var title: String?
     var originalTitle: String?
     var releaseDate: String?
+    /// Production companies / creators («معلومات العمل», 2.8).
+    /// Optional so older cached details still decode.
+    var productionCompanies: [TMDBCompany]?
+    var createdBy: [TMDBCreator]?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -845,6 +952,8 @@ struct TMDBDetails: Codable, Identifiable, Equatable {
         case title
         case originalTitle = "original_title"
         case releaseDate = "release_date"
+        case productionCompanies = "production_companies"
+        case createdBy = "created_by"
     }
 
     /// Season breakdown for absolute-episode mapping, specials
