@@ -1,1 +1,60 @@
 
+name: Build Unsigned IPA
+
+"on":
+  workflow_dispatch:
+  push:
+    paths:
+      - "AnimeTracker/**"
+      - "AnimeTracker.xcodeproj/**"
+      - ".github/workflows/build-ipa.yml"
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode version
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer || true
+          xcodebuild -version
+          swift --version
+
+      - name: Restore app icon if needed
+        run: |
+          ICON="AnimeTracker/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
+          if [ ! -f "$ICON" ] && [ -f "$ICON.b64" ]; then
+            base64 -D -i "$ICON.b64" -o "$ICON" || base64 -d "$ICON.b64" > "$ICON"
+          fi
+          test -f "$ICON"
+
+      - name: Build unsigned app
+        run: |
+          xcodebuild \
+            -project AnimeTracker.xcodeproj \
+            -scheme AnimeTracker \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/AnimeTracker.app"
+          test -d "$APP_PATH" || { echo "::error::App not found at $APP_PATH"; find build -name "*.app" -maxdepth 6 || true; exit 1; }
+          rm -rf Payload AnimeTracker-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r AnimeTracker-unsigned.ipa Payload
+          ls -lh AnimeTracker-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnimeTracker-unsigned
+          path: AnimeTracker-unsigned.ipa
+          if-no-files-found: error
