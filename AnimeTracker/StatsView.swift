@@ -253,6 +253,7 @@ struct StatsView: View {
                         emptyState
                     } else {
                         periodSection
+                        dailyActivitySection
                         streakSection
                     }
                     achievementsSection
@@ -393,6 +394,80 @@ struct StatsView: View {
         .background(Color.secondary.opacity(0.12))
         .cornerRadius(16)
     }
+
+    // MARK: - Daily activity (Nexep 3.9)
+
+    private struct DayActivity: Identifiable {
+        let day: Date
+        let count: Int
+        var id: Date { day }
+    }
+
+    private var last14Days: [DayActivity] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        var counts: [Date: Int] = [:]
+        for event in activityEvents {
+            counts[calendar.startOfDay(for: event.date), default: 0] += 1
+        }
+        return (0..<14).reversed().compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: today)
+            else { return nil }
+            return DayActivity(day: day, count: counts[day] ?? 0)
+        }
+    }
+
+    private var dailyActivitySection: some View {
+        let days = last14Days
+        let maxCount = max(1, days.map(\.count).max() ?? 1)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("نشاطك اليومي", systemImage: "chart.bar.fill")
+                    .font(.headline)
+                    .foregroundColor(Color.accentColor)
+                Spacer()
+                Text("آخر ١٤ يوم")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            HStack(alignment: .bottom, spacing: 6) {
+                ForEach(days) { item in
+                    VStack(spacing: 5) {
+                        Text(item.count > 0 ? "\(item.count)" : "")
+                            .font(.caption2.bold())
+                            .foregroundColor(Color.accentColor)
+                            .frame(height: 14)
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(item.count > 0
+                                  ? Color.accentColor
+                                  : Color.secondary.opacity(0.18))
+                            .frame(height: max(6, 84 * CGFloat(item.count) / CGFloat(maxCount)))
+                        Text(Self.dayLetterFormatter.string(from: item.day))
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel(
+                        "\(Self.dateFormatter.string(from: item.day)): \(item.count) حلقة")
+                }
+            }
+            .frame(height: 124, alignment: .bottom)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(
+            LinearGradient(
+                colors: [Color.accentColor.opacity(0.12), Color.secondary.opacity(0.08)],
+                startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private static let dayLetterFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.dateFormat = "EEEEE"
+        return formatter
+    }()
 
     // MARK: - Streaks
 

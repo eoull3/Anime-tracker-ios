@@ -17,6 +17,7 @@ struct EntryDetailView: View {
     @State private var workInfoLoading = false
     @State private var workInfoLoaded = false
     @State private var showAllCharacters = false
+    @State private var shareCardImage: Image?
     /// Everything that used to make the page long now lives in
     /// sheets / the ••• menu instead of inline sections.
     private enum DetailSheet: String, Identifiable {
@@ -61,6 +62,15 @@ struct EntryDetailView: View {
                             Label("إخفاء من التتبع", systemImage: "eye.slash.fill")
                         }
                     }
+                    if let shareCardImage {
+                        ShareLink(
+                            item: shareCardImage,
+                            preview: SharePreview(
+                                entry.preferredTitle(language: store.titleLanguage),
+                                image: shareCardImage)) {
+                            Label("مشاركة كبطاقة صورة", systemImage: "photo")
+                        }
+                    }
                     Divider()
                     Button(role: .destructive) {
                         showingDeleteConfirmation = true
@@ -73,6 +83,12 @@ struct EntryDetailView: View {
             }
         }
         .task {
+            shareCardImage = renderNexepShareCard(
+                workTitle: "Nexep",
+                headline: entry.preferredTitle(language: store.titleLanguage),
+                detail: entry.totalEpisodes > 0
+                    ? "\(entry.watchedEpisodes) / \(entry.totalEpisodes) حلقة • \(entry.status.label)"
+                    : entry.status.label)
             await store.enrichEntryDetails(entry)
             await loadProviders()
             await loadWorkInfo()

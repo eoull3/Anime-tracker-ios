@@ -436,6 +436,9 @@ struct EpisodeCardsSection: View {
         if let airDate = episode.airDate {
             parts.append(Self.dateFormatter.string(from: airDate))
         }
+        if let rating = episode.tmdbRating, rating > 0 {
+            parts.append("★ \(String(format: "%.1f", rating))")
+        }
         return parts.joined(separator: " • ")
     }
 
@@ -557,6 +560,7 @@ struct EpisodeDetailSheet: View {
     @State private var showingArabicOverview = false
     @State private var translateNote: String?
     @State private var translating = false
+    @State private var shareCardImage: Image?
 
     init(entry: AnimeEntry, episode: EpisodeInfo, catalog: EpisodeCatalog) {
         self.entry = entry
@@ -627,6 +631,7 @@ struct EpisodeDetailSheet: View {
         }
         .background(Color(.systemBackground))
         .task(id: episode.id) {
+            shareCardImage = renderShareCard()
             revealed = false
             arabicOverview = nil
             showingArabicOverview = false
@@ -690,6 +695,13 @@ struct EpisodeDetailSheet: View {
                         }
                         ShareLink(item: shareText) {
                             Label("مشاركة الحلقة", systemImage: "square.and.arrow.up")
+                        }
+                        if let shareCardImage {
+                            ShareLink(
+                                item: shareCardImage,
+                                preview: SharePreview(shareText, image: shareCardImage)) {
+                                Label("مشاركة كبطاقة صورة", systemImage: "photo")
+                            }
                         }
                     } label: {
                         Image(systemName: "ellipsis")
@@ -1141,6 +1153,14 @@ struct EpisodeDetailSheet: View {
         .accessibilityLabel("تعليقات Trakt على الحلقة")
     }
 
+    @MainActor
+    private func renderShareCard() -> Image? {
+        renderNexepShareCard(
+            workTitle: liveEntry.preferredTitle(language: store.titleLanguage),
+            headline: episode.title ?? "الحلقة \(episode.episodeInSeason)",
+            detail: String(format: "S%02d • E%02d", episode.season, episode.episodeInSeason))
+    }
+
     // MARK: - Extras loading (ratings, providers, comment count)
 
     private func loadExtras() async {
@@ -1188,4 +1208,52 @@ struct EpisodeDetailSheet: View {
         else { return nil }
         return score
     }
+}
+
+
+/// Shareable episode/work card image (Nexep 3.9). Text-only
+/// rendering (no network poster) so ImageRenderer is reliable.
+struct NexepShareCard: View {
+    let workTitle: String
+    let headline: String
+    let detail: String
+    let accent: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Nexep", systemImage: "play.rectangle.fill")
+                .font(.headline.bold())
+                .foregroundColor(.white.opacity(0.85))
+            Spacer()
+            Text(workTitle.uppercased())
+                .font(.subheadline.bold())
+                .foregroundColor(accent)
+                .lineLimit(2)
+            Text(headline)
+                .font(.largeTitle.bold())
+                .foregroundColor(.white)
+                .lineLimit(3)
+            Text(detail)
+                .font(.headline)
+                .foregroundColor(.white.opacity(0.85))
+                .lineLimit(2)
+        }
+        .padding(28)
+        .frame(width: 540, height: 540, alignment: .leading)
+        .background(
+            LinearGradient(
+                colors: [Color.black, accent.opacity(0.55)],
+                startPoint: .topLeading, endPoint: .bottomTrailing))
+        .environment(\.layoutDirection, .leftToRight)
+    }
+}
+
+@MainActor
+func renderNexepShareCard(workTitle: String, headline: String, detail: String) -> Image? {
+    let renderer = ImageRenderer(content: NexepShareCard(
+        workTitle: workTitle, headline: headline, detail: detail,
+        accent: Color.accentColor))
+    renderer.scale = 2
+    guard let uiImage = renderer.uiImage else { return nil }
+    return Image(uiImage: uiImage)
 }

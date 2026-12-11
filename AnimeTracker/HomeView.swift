@@ -225,6 +225,28 @@ struct HomeView: View {
             .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
     }
 
+    /// Current watch streak in days (Nexep 3.9), from real
+    /// non-historical watch events; alive if watched yesterday.
+    private var watchStreak: Int {
+        let calendar = Calendar.current
+        let days = Set(store.watchEvents
+            .filter { $0.isHistorical != true }
+            .map { calendar.startOfDay(for: $0.date) })
+        var day = calendar.startOfDay(for: Date())
+        if !days.contains(day) {
+            guard let yesterday = calendar.date(byAdding: .day, value: -1, to: day),
+                  days.contains(yesterday) else { return 0 }
+            day = yesterday
+        }
+        var streak = 0
+        while days.contains(day) {
+            streak += 1
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: day) else { break }
+            day = previous
+        }
+        return streak
+    }
+
     private var favoriteEntries: [AnimeEntry] {
         store.visibleEntries
             .filter { $0.favorite }
@@ -282,6 +304,10 @@ struct HomeView: View {
                         if store.isHomeSectionVisible("continue"), !continueEntries.isEmpty {
                             continueSection
                         }
+                        if watchStreak > 0 {
+                            streakBanner
+                        }
+                        weeklySection
                         if store.isHomeSectionVisible("recommendations"),
                            !store.recommendations.isEmpty || store.recommendationsLoading {
                             recommendationsSection
@@ -1160,13 +1186,107 @@ struct HomeView: View {
     // MARK: - Nexep 2.7 rows (continue / favorites / monthly /
     // trending / completed / planned)
 
+    /// Streak banner (Nexep 3.9): flame + days, gradient card.
+    private var streakBanner: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "flame.fill")
+                .font(.title)
+                .foregroundColor(.orange)
+                .frame(width: 52, height: 52)
+                .background(Color.orange.opacity(0.16), in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text("سلسلة مشاهدتك: \(watchStreak) \(watchStreak == 1 ? "يوم" : "أيام")")
+                    .font(.headline)
+                Text("شاهد حلقة اليوم عشان ما تنقطع السلسلة.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .background(
+            LinearGradient(
+                colors: [Color.orange.opacity(0.18), Color.accentColor.opacity(0.08)],
+                startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    /// Large continue-watching cards (Nexep 3.9): wide poster,
+    /// next episode, progress and remaining count at a glance.
     private var continueSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeader("أكمل المشاهدة", systemImage: "play.circle.fill")
-            entryRow(entries: Array(continueEntries.prefix(10))) { entry in
-                "الحلقة الجاية \(entry.nextEpisodeToWatch ?? 0)"
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(Array(continueEntries.prefix(10))) { entry in
+                        continueCard(entry)
+                    }
+                }
+                .padding(.vertical, 2)
             }
         }
+    }
+
+    private func continueCard(_ entry: AnimeEntry) -> some View {
+        let next = entry.nextEpisodeToWatch ?? 0
+        let remaining = entry.totalEpisodes > 0
+            ? max(0, entry.totalEpisodes - entry.watchedEpisodes) : nil
+        return VStack(alignment: .leading, spacing: 10) {
+            ZStack(alignment: .topLeading) {
+                NavigationLink {
+                    EntryDetailView(entry: entry)
+                } label: {
+                    AnimePosterView(entry: entry, width: 248, height: 150)
+                }
+                .buttonStyle(.plain)
+                favoriteHeart(entry)
+                    .padding(8)
+                VStack {
+                    Spacer()
+                    HStack {
+                        Text("الحلقة الجاية \(next)")
+                            .font(.caption.bold())
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.accentColor, in: Capsule())
+                        Spacer()
+                    }
+                    .padding(10)
+                }
+                .frame(width: 248, height: 150)
+            }
+            Text(entry.preferredTitle(language: store.titleLanguage))
+                .font(.headline)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            HStack(spacing: 8) {
+                Text(entry.totalEpisodes > 0
+                     ? "\(entry.watchedEpisodes) / \(entry.totalEpisodes) حلقة"
+                     : "\(entry.watchedEpisodes) حلقة")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Color.accentColor)
+                if let remaining, remaining > 0 {
+                    Text("باقي \(remaining)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                if entry.totalEpisodes > 0 {
+                    Text("\(Int((entry.progressFraction * 100).rounded()))%")
+                        .font(.caption.bold())
+                        .foregroundColor(.secondary)
+                }
+            }
+            if entry.totalEpisodes > 0 {
+                ProgressView(value: entry.progressFraction)
+                    .tint(Color.accentColor)
+            }
+        }
+        .frame(width: 248, alignment: .leading)
+        .padding(12)
+        .background(Color.secondary.opacity(0.08))
+        .cornerRadius(20)
     }
 
     private var favoritesSection: some View {
