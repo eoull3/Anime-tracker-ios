@@ -18,10 +18,22 @@ struct EntryDetailView: View {
     @State private var workInfoLoaded = false
     @State private var showAllCharacters = false
     @State private var shareCardImage: Image?
-    /// Everything that used to make the page long now lives in
-    /// sheets / the ••• menu instead of inline sections.
+    @State private var selectedTab: DetailTab = .overview
+    /// Two tabs (Nexep 4.0): overview holds the work's info,
+    /// episodes holds the episode list. Management stays in
+    /// sheets / the ••• menu.
+    private enum DetailTab: String, CaseIterable, Identifiable {
+        case overview, episodes
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .overview: return "نظرة عامة"
+            case .episodes: return "الحلقات"
+            }
+        }
+    }
     private enum DetailSheet: String, Identifiable {
-        case match, manage, comments, episodes, info
+        case match, manage, comments
         var id: String { rawValue }
     }
 
@@ -32,10 +44,16 @@ struct EntryDetailView: View {
     var body: some View {
         Form {
             headerSection
-            nextEpisodeSection
-            storySection
-            whereToWatchSection
-            shortcutsSection
+            tabPickerSection
+            if selectedTab == .overview {
+                nextEpisodeSection
+                storySection
+                whereToWatchSection
+                workInfoSection
+                commentsShortcutSection
+            } else {
+                EpisodeCardsSection(entry: entry)
+            }
         }
         .navigationTitle(entry.preferredTitle(language: store.titleLanguage))
         .navigationBarTitleDisplayMode(.inline)
@@ -106,33 +124,6 @@ struct EntryDetailView: View {
                 }
             case .manage:
                 manageSheet
-            case .episodes:
-                NavigationStack {
-                    Form {
-                        EpisodeCardsSection(entry: entry)
-                    }
-                    .navigationTitle("الحلقات")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("تم") { activeSheet = nil }
-                        }
-                    }
-                }
-            case .info:
-                NavigationStack {
-                    Form {
-                        storySection
-                        workInfoSection
-                    }
-                    .navigationTitle("معلومات العمل")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("تم") { activeSheet = nil }
-                        }
-                    }
-                }
             case .comments:
                 NavigationStack {
                     Form {
@@ -172,38 +163,29 @@ struct EntryDetailView: View {
         }
     }
 
-    // MARK: - Compact page pieces
+    // MARK: - Tabs (Nexep 4.0)
 
-    /// Three short buttons replace the long sections that used to
-    /// sit under the story (episodes, work info, comments).
-    private var shortcutsSection: some View {
+    private var tabPickerSection: some View {
         Section {
-            HStack(spacing: 8) {
-                shortcutButton("الحلقات", icon: "list.bullet.rectangle", sheet: .episodes)
-                shortcutButton("المعلومات", icon: "info.circle", sheet: .info)
-                shortcutButton("التعليقات", icon: "bubble.left.and.bubble.right", sheet: .comments)
+            Picker("أقسام العمل", selection: $selectedTab) {
+                ForEach(DetailTab.allCases) { tab in
+                    Text(tab.label).tag(tab)
+                }
             }
+            .pickerStyle(.segmented)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets())
         }
     }
 
-    private func shortcutButton(_ title: String, icon: String, sheet: DetailSheet) -> some View {
-        Button {
-            activeSheet = sheet
-        } label: {
-            VStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.title3)
-                Text(title)
-                    .font(.caption.weight(.semibold))
+    private var commentsShortcutSection: some View {
+        Section {
+            Button {
+                activeSheet = .comments
+            } label: {
+                Label("التعليقات", systemImage: "bubble.left.and.bubble.right")
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(Color.secondary.opacity(0.14))
-            .clipShape(RoundedRectangle(cornerRadius: 14))
         }
-        .buttonStyle(.plain)
     }
 
     private var manageSheet: some View {
