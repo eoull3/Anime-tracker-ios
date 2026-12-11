@@ -2518,22 +2518,22 @@ final class Store: ObservableObject {
         } else {
             ratioBucket = "none"
         }
-        return [
-            item.id,
-            item.type ?? "",
-            item.name ?? "",
-            item.poster ?? "",
-            state?.lastWatched ?? "",
-            state?.videoId ?? "",
-            state?.watched ?? "",
-            state?.flaggedWatched == true ? "flagged" : "",
-            state?.timeWatched.map { String(Int($0)) } ?? "",
-            state?.overallTimeWatched.map { String(Int($0)) } ?? "",
-            state?.timesWatched.map(String.init) ?? "",
-            ratioBucket,
-            "thr\(watchThresholdPercent)",
-            hasTMDBKey ? "tmdb" : "notmdb"
-        ].joined(separator: "|")
+        var parts: [String] = []
+        parts.append(item.id)
+        parts.append(item.type ?? "")
+        parts.append(item.name ?? "")
+        parts.append(item.poster ?? "")
+        parts.append(state?.lastWatched ?? "")
+        parts.append(state?.videoId ?? "")
+        parts.append(state?.watched ?? "")
+        parts.append(state?.flaggedWatched == true ? "flagged" : "")
+        parts.append(state?.timeWatched.map { String(Int($0)) } ?? "")
+        parts.append(state?.overallTimeWatched.map { String(Int($0)) } ?? "")
+        parts.append(state?.timesWatched.map(String.init) ?? "")
+        parts.append(ratioBucket)
+        parts.append("thr" + String(watchThresholdPercent))
+        parts.append(hasTMDBKey ? "tmdb" : "notmdb")
+        return parts.joined(separator: "|")
     }
 
     /// Imports anime series and films from the Stremio library.
