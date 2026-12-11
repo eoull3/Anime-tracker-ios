@@ -1108,6 +1108,11 @@ struct TMDBDetails: Codable, Identifiable, Equatable {
     var overview: String?
     var posterPath: String?
     var backdropPath: String?
+    var backdropURL: URL? {
+        guard let backdropPath, !backdropPath.isEmpty else { return nil }
+        let path = backdropPath.hasPrefix("/") ? backdropPath : "/" + backdropPath
+        return URL(string: "https://image.tmdb.org/t/p/w780" + path)
+    }
     var firstAirDate: String?
     var genres: [TMDBGenre]?
     var numberOfEpisodes: Int?
