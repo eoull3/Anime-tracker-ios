@@ -190,9 +190,9 @@ struct NewsView: View {
                         .foregroundColor(matched ? .pink : Color.accentColor)
                 }
             }
-            TranslatableText(
-                original: item.title,
-                font: .headline)
+            Text(item.title)
+                .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
             if !item.summary.isEmpty {
                 TranslatableText(
                     original: item.summary,
