@@ -70,7 +70,7 @@ struct DiscoverView: View {
         VStack(spacing: 16) {
             Image(systemName: "key.fill")
                 .font(.system(size: 48))
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
             Text("يلزم مفتاح TMDB API")
                 .font(.title3.bold())
             Text("لاكتشاف الأنمي والبحث عنه، أضف مفتاح TMDB API الخاص بك من الإعدادات. المفتاح يُحفظ على جهازك فقط.")
@@ -87,7 +87,7 @@ struct DiscoverView: View {
                         .font(.headline)
                         .padding(.horizontal, 20)
                         .padding(.vertical, 10)
-                        .background(Color.purple)
+                        .background(Color.accentColor)
                         .foregroundColor(.white)
                         .clipShape(Capsule())
                 }
@@ -99,7 +99,7 @@ struct DiscoverView: View {
                         .font(.headline)
                         .padding(.horizontal, 20)
                         .padding(.vertical, 10)
-                        .background(Color.purple)
+                        .background(Color.accentColor)
                         .foregroundColor(.white)
                         .clipShape(Capsule())
                 }
@@ -147,7 +147,7 @@ struct DiscoverView: View {
                             }
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.purple)
+                        .tint(Color.accentColor)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 32)
@@ -185,7 +185,7 @@ struct DiscoverView: View {
                             }
                         }
                         .buttonStyle(.bordered)
-                        .tint(.purple)
+                        .tint(Color.accentColor)
                         .disabled(isLoadingMore)
                     }
                 }
@@ -364,16 +364,16 @@ private struct DiscoverCard: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .tint(isInList ? .gray : .purple)
+            .tint(isInList ? .gray : Color.accentColor)
             .disabled(isInList || isAdding)
         }
     }
 
     private var posterPlaceholder: some View {
         ZStack {
-            Color.purple.opacity(0.18)
+            Color.accentColor.opacity(0.18)
             Image(systemName: "photo")
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
         }
     }
 }

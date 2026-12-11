@@ -177,6 +177,9 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     /// the most recently aired episode; filter by date for
     /// strictly-future episodes.
     var upcomingEpisodes: [UpcomingEpisode]?
+    /// Season-0 specials count (Anitr 2.7), kept apart from
+    /// `seasons` so absolute numbering/mapping never shifts.
+    var specialsEpisodeCount: Int?
 
     init(
         id: UUID = UUID(),
@@ -217,7 +220,8 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         lastMALUploadFingerprint: String? = nil,
         hiddenFromTracking: Bool? = nil,
         manuallyRemovedEpisodeNumbers: [Int]? = nil,
-        upcomingEpisodes: [UpcomingEpisode]? = nil
+        upcomingEpisodes: [UpcomingEpisode]? = nil,
+        specialsEpisodeCount: Int? = nil
     ) {
         self.id = id
         self.tmdbId = tmdbId
@@ -258,6 +262,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         self.hiddenFromTracking = hiddenFromTracking
         self.manuallyRemovedEpisodeNumbers = manuallyRemovedEpisodeNumbers
         self.upcomingEpisodes = upcomingEpisodes
+        self.specialsEpisodeCount = specialsEpisodeCount
         normalizeProgress()
     }
 
@@ -274,6 +279,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         case firstAirYear, englishTitle, matchManuallyCorrected
         case lastAniListUploadFingerprint, lastMALUploadFingerprint
         case hiddenFromTracking, manuallyRemovedEpisodeNumbers, upcomingEpisodes
+        case specialsEpisodeCount
     }
 
     /// Tolerant decoding: every field falls back to a safe default
@@ -324,6 +330,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         manuallyRemovedEpisodeNumbers = try container.decodeIfPresent(
             [Int].self, forKey: .manuallyRemovedEpisodeNumbers)
         upcomingEpisodes = try container.decodeIfPresent([UpcomingEpisode].self, forKey: .upcomingEpisodes)
+        specialsEpisodeCount = try container.decodeIfPresent(Int.self, forKey: .specialsEpisodeCount)
         normalizeProgress()
     }
 
@@ -856,6 +863,15 @@ struct TMDBDetails: Codable, Identifiable, Equatable {
             }
     }
 
+    /// Season-0 specials episode count, if TMDB reports one.
+    var specialsEpisodeCount: Int? {
+        let count = (seasons ?? [])
+            .filter { ($0.seasonNumber ?? -1) == 0 }
+            .compactMap { $0.episodeCount }
+            .reduce(0, +)
+        return count > 0 ? count : nil
+    }
+
     var firstAirYear: Int? {
         let date = firstAirDate ?? releaseDate
         guard let date, date.count >= 4 else { return nil }
@@ -947,6 +963,49 @@ struct TMDBMovie: Codable, Identifiable, Equatable {
     var releaseYear: Int? {
         guard let releaseDate, releaseDate.count >= 4 else { return nil }
         return Int(releaseDate.prefix(4))
+    }
+}
+
+// MARK: - TMDB watch providers («وين تشاهده», Anitr 2.7)
+
+struct TMDBWatchProvidersResponse: Codable {
+    var id: Int?
+    var results: [String: TMDBWatchRegion]?
+}
+
+struct TMDBWatchRegion: Codable, Equatable {
+    var link: String?
+    var flatrate: [TMDBWatchProvider]?
+    var rent: [TMDBWatchProvider]?
+    var buy: [TMDBWatchProvider]?
+    var free: [TMDBWatchProvider]?
+    var ads: [TMDBWatchProvider]?
+
+    var isEmpty: Bool {
+        (flatrate ?? []).isEmpty && (rent ?? []).isEmpty
+            && (buy ?? []).isEmpty && (free ?? []).isEmpty
+            && (ads ?? []).isEmpty
+    }
+}
+
+struct TMDBWatchProvider: Codable, Equatable, Identifiable {
+    var providerId: Int
+    var providerName: String
+    var logoPath: String?
+    var displayPriority: Int?
+
+    var id: Int { providerId }
+
+    enum CodingKeys: String, CodingKey {
+        case providerId = "provider_id"
+        case providerName = "provider_name"
+        case logoPath = "logo_path"
+        case displayPriority = "display_priority"
+    }
+
+    var logoURL: URL? {
+        guard let logoPath, !logoPath.isEmpty else { return nil }
+        return URL(string: "https://image.tmdb.org/t/p/w92" + logoPath)
     }
 }
 

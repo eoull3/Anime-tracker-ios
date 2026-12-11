@@ -8,6 +8,36 @@ struct AnimePosterView: View {
     var width: CGFloat
     var height: CGFloat
 
+    // MARK: Anitr 2.7 home rows
+
+    private var continueEntries: [AnimeEntry] {
+        store.visibleEntries
+            .filter { $0.status == .watching && $0.nextEpisodeToWatch != nil }
+            .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
+    }
+
+    private var favoriteEntries: [AnimeEntry] {
+        store.visibleEntries
+            .filter { $0.favorite }
+            .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
+    }
+
+    private var completedRecently: [AnimeEntry] {
+        store.visibleEntries
+            .filter { $0.status == .completed || $0.isFinished }
+            .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
+    }
+
+    private var plannedNotStarted: [AnimeEntry] {
+        store.visibleEntries
+            .filter { $0.status == .plan && $0.watchedEpisodes == 0 }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    private var trendingShows: [TMDBShow] {
+        store.trendingAnime.filter { !store.contains(tmdbId: $0.id) }
+    }
+
     var body: some View {
         AsyncImage(url: entry.posterURL) { phase in
             switch phase {
@@ -32,9 +62,9 @@ struct AnimePosterView: View {
 
     private var placeholder: some View {
         ZStack {
-            Color.purple.opacity(0.18)
+            Color.accentColor.opacity(0.18)
             Image(systemName: "photo")
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
         }
     }
 }
@@ -140,11 +170,39 @@ struct HomeView: View {
 
                     if store.visibleEntries.isEmpty {
                         emptyState
+                        if store.isHomeSectionVisible("trending"), !trendingShows.isEmpty {
+                            trendingSection
+                        }
                     } else {
-                        recentSection
-                        upcomingSection
-                        recommendationsSection
-                        if !staleEntries.isEmpty {
+                        if store.isHomeSectionVisible("continue"), !continueEntries.isEmpty {
+                            continueSection
+                        }
+                        if store.isHomeSectionVisible("recent"), !recentItems.isEmpty {
+                            recentSection
+                        }
+                        if store.isHomeSectionVisible("upcoming"), !upcomingItems.isEmpty {
+                            upcomingSection
+                        }
+                        if store.isHomeSectionVisible("favorites"), !favoriteEntries.isEmpty {
+                            favoritesSection
+                        }
+                        if store.isHomeSectionVisible("monthly") {
+                            monthlySection
+                        }
+                        if store.isHomeSectionVisible("recommendations"),
+                           !store.recommendations.isEmpty || store.recommendationsLoading {
+                            recommendationsSection
+                        }
+                        if store.isHomeSectionVisible("trending"), !trendingShows.isEmpty {
+                            trendingSection
+                        }
+                        if store.isHomeSectionVisible("completed"), !completedRecently.isEmpty {
+                            completedSection
+                        }
+                        if store.isHomeSectionVisible("planned"), !plannedNotStarted.isEmpty {
+                            plannedSection
+                        }
+                        if store.isHomeSectionVisible("stale"), !staleEntries.isEmpty {
                             staleSection
                         }
                     }
@@ -157,6 +215,7 @@ struct HomeView: View {
             }
             .task {
                 await store.loadRecommendations()
+                await store.loadTrendingAnime()
             }
             .sheet(item: $correctionEntry) { entry in
                 NavigationStack {
@@ -207,7 +266,7 @@ struct HomeView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.purple)
+                .tint(Color.accentColor)
                 .disabled(store.stremioSyncing)
             } else {
                 Button {
@@ -217,11 +276,11 @@ struct HomeView: View {
                         .font(.footnote.bold())
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.purple)
+                .tint(Color.accentColor)
             }
         }
         .padding(14)
-        .background(Color.purple.opacity(0.10))
+        .background(Color.accentColor.opacity(0.10))
         .cornerRadius(16)
     }
 
@@ -239,7 +298,7 @@ struct HomeView: View {
         VStack(spacing: 16) {
             Image(systemName: "play.tv.fill")
                 .font(.system(size: 56))
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
             Text("اربط Stremio وابدأ المشاهدة وراح تظهر هنا")
                 .font(.title3.bold())
                 .multilineTextAlignment(.center)
@@ -254,7 +313,7 @@ struct HomeView: View {
                     .font(.headline)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
-                    .background(Color.purple)
+                    .background(Color.accentColor)
                     .foregroundColor(.white)
                     .clipShape(Capsule())
             }
@@ -349,7 +408,7 @@ struct HomeView: View {
                                     .multilineTextAlignment(.leading)
                                 Text("الحلقة \(item.episode)")
                                     .font(.subheadline.weight(.semibold))
-                                    .foregroundColor(.purple)
+                                    .foregroundColor(Color.accentColor)
                                 Text(Self.dateFormatter.string(from: item.airDate))
                                     .font(.caption)
                                     .foregroundColor(.secondary)
@@ -359,8 +418,8 @@ struct HomeView: View {
                                 .font(.caption.bold())
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(isAired(item.airDate) ? Color.green.opacity(0.18) : Color.purple.opacity(0.14))
-                                .foregroundColor(isAired(item.airDate) ? .green : .purple)
+                                .background(isAired(item.airDate) ? Color.green.opacity(0.18) : Color.accentColor.opacity(0.14))
+                                .foregroundColor(isAired(item.airDate) ? .green : Color.accentColor)
                                 .clipShape(Capsule())
                         }
                         .padding(12)
@@ -443,7 +502,7 @@ struct HomeView: View {
                                 .font(.footnote.bold())
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.purple)
+                        .tint(Color.accentColor)
                     }
                 }
             } else {
@@ -487,7 +546,7 @@ struct HomeView: View {
                 .multilineTextAlignment(.leading)
             Text(recommendation.reason)
                 .font(.caption)
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
             if !recommendation.genres.isEmpty {
@@ -503,7 +562,7 @@ struct HomeView: View {
                     .font(.footnote.bold())
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
-                    .background(Color.purple)
+                    .background(Color.accentColor)
                     .foregroundColor(.white)
                     .cornerRadius(10)
             }
@@ -527,9 +586,9 @@ struct HomeView: View {
 
     private var recommendationPlaceholder: some View {
         ZStack {
-            Color.purple.opacity(0.18)
+            Color.accentColor.opacity(0.18)
             Image(systemName: "sparkles")
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
         }
     }
 
@@ -574,7 +633,7 @@ struct HomeView: View {
                                 .font(.footnote.bold())
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 9)
-                                .background(Color.purple)
+                                .background(Color.accentColor)
                                 .foregroundColor(.white)
                                 .cornerRadius(10)
                         }
@@ -593,6 +652,171 @@ struct HomeView: View {
             return "ما شاهدته من \(days) يوم، والحلقة الجاية \(entry.nextEpisodeToWatch ?? 0)."
         }
         return "توقفت عن متابعته من فترة."
+    }
+
+    // MARK: - Anitr 2.7 rows (continue / favorites / monthly /
+    // trending / completed / planned)
+
+    private var continueSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("أكمل المشاهدة", systemImage: "play.circle.fill")
+            entryRow(entries: Array(continueEntries.prefix(10))) { entry in
+                "الحلقة الجاية \(entry.nextEpisodeToWatch ?? 0)"
+            }
+        }
+    }
+
+    private var favoritesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("مفضلاتي", systemImage: "heart.fill")
+            entryRow(entries: Array(favoriteEntries.prefix(12))) { entry in
+                entry.totalEpisodes > 0
+                    ? "\(entry.watchedEpisodes) / \(entry.totalEpisodes) حلقة"
+                    : entry.status.label
+            }
+        }
+    }
+
+    private var monthlySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("ملخص الشهر", systemImage: "calendar.badge.checkmark")
+            MonthlySummaryHomeCard()
+        }
+    }
+
+    private var completedSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("أكملتها مؤخرًا", systemImage: "checkmark.seal.fill")
+            entryRow(entries: Array(completedRecently.prefix(10))) { entry in
+                entry.rating > 0
+                    ? "تقييمك \(String(format: "%.1f", entry.rating))"
+                    : "مكتمل"
+            }
+        }
+    }
+
+    private var plannedSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("لسى ما بديتها", systemImage: "bookmark.fill")
+            entryRow(entries: Array(plannedNotStarted.prefix(10))) { entry in
+                entry.totalEpisodes > 0 ? "\(entry.totalEpisodes) حلقة" : "في مخططك"
+            }
+        }
+    }
+
+    /// Horizontal poster row shared by the 2.7 home sections,
+    /// with a clear favourite heart on every card.
+    private func entryRow(
+        entries: [AnimeEntry],
+        subtitle: @escaping (AnimeEntry) -> String
+    ) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 14) {
+                ForEach(entries) { entry in
+                    VStack(alignment: .leading, spacing: 8) {
+                        ZStack(alignment: .topLeading) {
+                            NavigationLink {
+                                EntryDetailView(entry: entry)
+                            } label: {
+                                AnimePosterView(entry: entry, width: 128, height: 182)
+                            }
+                            .buttonStyle(.plain)
+                            favoriteHeart(entry)
+                                .padding(6)
+                        }
+                        Text(entry.title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Text(subtitle(entry))
+                            .font(.caption)
+                            .foregroundColor(Color.accentColor)
+                        if entry.totalEpisodes > 0 {
+                            ProgressView(value: entry.progressFraction)
+                                .tint(Color.accentColor)
+                        }
+                    }
+                    .frame(width: 128, alignment: .leading)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func favoriteHeart(_ entry: AnimeEntry) -> some View {
+        Button {
+            store.toggleFavorite(entry)
+        } label: {
+            Image(systemName: entry.favorite ? "heart.fill" : "heart")
+                .font(.headline)
+                .foregroundColor(entry.favorite ? .pink : .white)
+                .padding(7)
+                .background(Color.black.opacity(0.45))
+                .clipShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(entry.favorite ? "إزالة من المفضلة" : "إضافة إلى المفضلة")
+    }
+
+    private var trendingSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("رائج هالموسم", systemImage: "flame.fill")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(trendingShows.prefix(12)) { show in
+                        trendingCard(show)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    private func trendingCard(_ show: TMDBShow) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            AsyncImage(url: show.posterURL) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFill()
+                case .failure:
+                    recommendationPlaceholder
+                case .empty:
+                    ZStack {
+                        recommendationPlaceholder
+                        ProgressView()
+                    }
+                @unknown default:
+                    recommendationPlaceholder
+                }
+            }
+            .frame(width: 128, height: 182)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+
+            Text(show.displayTitle)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            if let vote = show.voteAverage, vote > 0 {
+                Label(String(format: "%.1f", vote), systemImage: "star.fill")
+                    .font(.caption)
+                    .foregroundColor(.yellow)
+            }
+            Button {
+                Task { await store.addTrendingToPlan(show) }
+            } label: {
+                Label("أضف للمخطط", systemImage: "plus.circle.fill")
+                    .font(.footnote.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(Color.accentColor)
+                    .foregroundColor(.white)
+                    .cornerRadius(10)
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(width: 128, alignment: .leading)
     }
 
     // MARK: - Helpers

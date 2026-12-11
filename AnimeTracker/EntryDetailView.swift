@@ -8,6 +8,29 @@ struct EntryDetailView: View {
     @State private var showingDeleteConfirmation = false
     @State private var showingMatchCorrection = false
     @State private var didDelete = false
+    @State private var storyExpanded = false
+    @State private var providers: TMDBWatchRegion?
+    @State private var providersLoading = false
+    @State private var providersLoaded = false
+    @State private var expandedSeasons: Set<Int> = []
+    @State private var didInitSeasons = false
+    @State private var pendingSeasonAction: SeasonAction?
+
+    private struct SeasonAction: Identifiable {
+        let seasonNumber: Int
+        let title: String
+        let episodes: [Int]
+        let watched: Bool
+        var id: String { "\(seasonNumber)-\(watched)" }
+    }
+
+    private var seasonConfirmTitle: String {
+        let title = pendingSeasonAction?.title ?? ""
+        if pendingSeasonAction?.watched == true {
+            return "تعليم \(title) كاملًا مشاهدًا؟"
+        }
+        return "إلغاء تعليم \(title) كاملًا؟"
+    }
 
     init(entry: AnimeEntry) {
         _entry = State(initialValue: entry)
@@ -16,13 +39,12 @@ struct EntryDetailView: View {
     var body: some View {
         Form {
             headerSection
+            storySection
+            whereToWatchSection
             nextEpisodeSection
             episodeGridSection
             trackingSection
             ratingSection
-            if !entry.overview.isEmpty || !entry.genres.isEmpty {
-                aboutSection
-            }
             historySection
             notesSection
             matchSection
@@ -30,6 +52,37 @@ struct EntryDetailView: View {
         }
         .navigationTitle(entry.title)
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            initExpandedSeasons()
+            await store.enrichEntryDetails(entry)
+            // Season map may have just arrived from enrichment.
+            if expandedSeasons.isEmpty {
+                didInitSeasons = false
+                initExpandedSeasons()
+            }
+            await loadProviders()
+        }
+        .confirmationDialog(
+            Text(seasonConfirmTitle),
+            isPresented: Binding(
+                get: { pendingSeasonAction != nil },
+                set: { if !$0 { pendingSeasonAction = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button {
+                if let action = pendingSeasonAction {
+                    store.setEpisodesWatched(
+                        entry, episodes: Set(action.episodes), watched: action.watched)
+                }
+                pendingSeasonAction = nil
+            } label: {
+                Text(pendingSeasonAction?.watched == true ? "علّم الموسم" : "ألغِ التعليم")
+            }
+            Button("إلغاء", role: .cancel) { pendingSeasonAction = nil }
+        } message: {
+            Text("ينعكس على تقدمك وسجل المشاهدة، وتقدر تعدّل أي حلقة وحدها بعدها.")
+        }
         .onChange(of: store.entries) { _ in
             if let fresh = store.entry(id: entry.id), fresh != entry {
                 entry = fresh
@@ -97,9 +150,25 @@ struct EntryDetailView: View {
                             .font(.subheadline)
                             .foregroundColor(.secondary)
                     }
-                    Label(entry.status.label, systemImage: entry.status.systemImage)
-                        .font(.caption)
-                        .foregroundColor(.purple)
+                    HStack(spacing: 10) {
+                        Label(entry.status.label, systemImage: entry.status.systemImage)
+                            .font(.caption)
+                            .foregroundColor(Color.accentColor)
+                        Button {
+                            store.toggleFavorite(entry)
+                        } label: {
+                            Label(
+                                entry.favorite ? "في المفضلة" : "أضف للمفضلة",
+                                systemImage: entry.favorite ? "heart.fill" : "heart")
+                                .font(.caption.bold())
+                                .foregroundColor(entry.favorite ? .pink : .secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.pink.opacity(entry.favorite ? 0.16 : 0.08))
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
                     if entry.hiddenFromTracking == true {
                         Label("مخفي من التتبع", systemImage: "eye.slash.fill")
                             .font(.caption.bold())
@@ -107,7 +176,7 @@ struct EntryDetailView: View {
                     }
                     if entry.totalEpisodes > 0 {
                         ProgressView(value: entry.progressFraction)
-                            .tint(.purple)
+                            .tint(Color.accentColor)
                         Text("شاهدت \(entry.watchedEpisodes) من \(entry.totalEpisodes) حلقة")
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -248,17 +317,145 @@ struct EntryDetailView: View {
         }
     }
 
-    private var aboutSection: some View {
-        Section("نبذة") {
+    // MARK: - Story («القصة», Anitr 2.7)
+
+    private var storySection: some View {
+        Section("القصة") {
             if !entry.genres.isEmpty {
                 Text(entry.genres.joined(separator: " • "))
                     .font(.subheadline)
-                    .foregroundColor(.purple)
+                    .foregroundColor(Color.accentColor)
             }
-            if !entry.overview.isEmpty {
+            if entry.overview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("ما عندنا قصة لهذا العمل للحين. بنحاول نجيبها من TMDB أو Cinemeta أو AniList إذا توفرت بياناته.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                Button {
+                    Task { await store.enrichEntryDetails(entry) }
+                } label: {
+                    Label("حاول جلب القصة", systemImage: "arrow.clockwise")
+                }
+            } else {
                 Text(entry.overview)
                     .font(.body)
+                    .lineLimit(storyExpanded ? nil : 4)
+                if entry.overview.count > 180 {
+                    Button(storyExpanded ? "طيّ القصة" : "اقرأ المزيد") {
+                        withAnimation { storyExpanded.toggle() }
+                    }
+                    .font(.footnote.bold())
+                }
             }
+        }
+    }
+
+    // MARK: - Where to watch («وين تشاهده», Anitr 2.7)
+
+    private func loadProviders() async {
+        guard !providersLoaded, !providersLoading else { return }
+        providersLoading = true
+        providers = await store.loadWatchProviders(for: entry)
+        providersLoading = false
+        providersLoaded = true
+    }
+
+    private var whereToWatchSection: some View {
+        Section("وين تشاهده") {
+            HStack(spacing: 12) {
+                Image(systemName: "play.tv.fill")
+                    .font(.title3)
+                    .foregroundColor(Color.accentColor)
+                    .frame(width: 40, height: 40)
+                    .background(Color.accentColor.opacity(0.14))
+                    .cornerRadius(10)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Stremio")
+                        .font(.subheadline.weight(.semibold))
+                    Text("خيارك الحالي في Anitr")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+            }
+            StremioPlayButton(entry: entry, compact: true)
+
+            if providersLoading {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("ندور منصات العرض في منطقتك…")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+            } else if !store.hasTMDBKey {
+                Text("أضف مفتاح TMDB من الإعدادات عشان نعرض منصات البث والشراء المتوفرة في منطقتك.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            } else if entry.tmdbId == nil {
+                Text("هذا العمل غير مربوط بـ TMDB، فما نقدر نجيب منصات عرضه. صحّح المطابقة من تحت وبيظهر هنا.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            } else if let providers, !providers.isEmpty {
+                providerGroup(title: "بث", providers: providers.flatrate)
+                providerGroup(title: "مجاني", providers: providers.free)
+                providerGroup(title: "مع إعلانات", providers: providers.ads)
+                providerGroup(title: "إيجار", providers: providers.rent)
+                providerGroup(title: "شراء", providers: providers.buy)
+                if let link = providers.link, let url = URL(string: link) {
+                    Link(destination: url) {
+                        Label("كل خيارات العرض (TMDB / JustWatch)", systemImage: "arrow.up.forward.square")
+                            .font(.footnote.bold())
+                    }
+                }
+                Text("بيانات المنصات من TMDB لمنطقة \(store.watchRegion)، وتقدر تغيّر المنطقة من الإعدادات.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            } else if providersLoaded {
+                Text("ما لقينا منصات عرض مسجلة لهذا العمل في منطقتك (\(store.watchRegion)) في TMDB.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func providerGroup(title: String, providers: [TMDBWatchProvider]?) -> some View {
+        if let providers, !providers.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                    .font(.caption.bold())
+                    .foregroundColor(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(providers) { provider in
+                            VStack(spacing: 5) {
+                                AsyncImage(url: provider.logoURL) { phase in
+                                    switch phase {
+                                    case .success(let image):
+                                        image
+                                            .resizable()
+                                            .scaledToFill()
+                                    case .failure, .empty:
+                                        Image(systemName: "tv")
+                                            .foregroundColor(.secondary)
+                                    @unknown default:
+                                        Image(systemName: "tv")
+                                            .foregroundColor(.secondary)
+                                    }
+                                }
+                                .frame(width: 44, height: 44)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                Text(provider.providerName)
+                                    .font(.caption2)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(2)
+                                    .frame(width: 64)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            .padding(.vertical, 2)
         }
     }
 
@@ -297,7 +494,7 @@ struct EntryDetailView: View {
                 }
                 HStack {
                     Label("الحلقة التالية", systemImage: "play.circle.fill")
-                        .foregroundColor(.purple)
+                        .foregroundColor(Color.accentColor)
                     Spacer()
                     Text("\(entry.nextEpisodeToWatch ?? 0)")
                         .font(.headline)
@@ -318,7 +515,7 @@ struct EntryDetailView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.purple)
+                    .tint(Color.accentColor)
                     if entry.totalEpisodes == 0 {
                         Text("عدد الحلقات الكلي غير معروف، فالتسجيل مفتوح بدون سقف.")
                             .font(.caption)
@@ -352,14 +549,91 @@ struct EntryDetailView: View {
         return max((entry.watchedSet.max() ?? 0) + 12, 12)
     }
 
+    /// One season's absolute episode range (Anitr 2.7).
+    private struct SeasonGroup: Identifiable {
+        let seasonNumber: Int
+        let title: String
+        let episodes: [Int]
+        var id: Int { seasonNumber }
+    }
+
+    /// Episodes grouped by season exactly as TMDB/Cinemeta report
+    /// them; season 0 specials stay separate (see below) so the
+    /// absolute numbering used by sync never shifts. Empty when
+    /// we have no season map — the flat grid is the fallback.
+    private var seasonGroups: [SeasonGroup] {
+        let seasons = (entry.seasons ?? [])
+            .filter { $0.seasonNumber > 0 && $0.episodeCount > 0 }
+            .sorted { $0.seasonNumber < $1.seasonNumber }
+        guard !seasons.isEmpty else { return [] }
+        var groups: [SeasonGroup] = []
+        var start = 1
+        for season in seasons {
+            var episodes = Array(start..<(start + season.episodeCount))
+            if entry.totalEpisodes > 0 {
+                episodes = episodes.filter { $0 <= entry.totalEpisodes }
+            }
+            if !episodes.isEmpty {
+                let name = season.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = (name?.isEmpty == false && name != "Season \(season.seasonNumber)")
+                    ? "الموسم \(season.seasonNumber): \(name ?? "")"
+                    : "الموسم \(season.seasonNumber)"
+                groups.append(SeasonGroup(
+                    seasonNumber: season.seasonNumber,
+                    title: title,
+                    episodes: episodes))
+            }
+            start += season.episodeCount
+        }
+        // Episodes beyond the known season map (still airing /
+        // map lagging) get their own group instead of vanishing.
+        if entry.totalEpisodes > 0, start <= entry.totalEpisodes {
+            groups.append(SeasonGroup(
+                seasonNumber: 999,
+                title: "حلقات إضافية",
+                episodes: Array(start...entry.totalEpisodes)))
+        }
+        return groups
+    }
+
+    private func initExpandedSeasons() {
+        guard !didInitSeasons else { return }
+        didInitSeasons = true
+        let next = entry.nextEpisodeToWatch ?? 1
+        if let group = seasonGroups.first(where: { $0.episodes.contains(next) }) {
+            expandedSeasons = [group.seasonNumber]
+        } else if let first = seasonGroups.first {
+            expandedSeasons = [first.seasonNumber]
+        }
+    }
+
     private var episodeGridSection: some View {
         Section {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 46), spacing: 8)], spacing: 8) {
-                ForEach(1...gridEpisodeCount, id: \.self) { episode in
-                    episodeCell(episode)
+            if seasonGroups.isEmpty {
+                flatEpisodeGrid
+                Text("ما عندنا تقسيم مواسم لهذا العمل للحين، فالحلقات معروضة مجمعة. إذا توفرت بيانات TMDB أو Cinemeta بتنقسم على مواسمها تلقائيًا.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            } else {
+                ForEach(seasonGroups) { group in
+                    seasonGroupView(group)
+                }
+                if let specials = entry.specialsEpisodeCount, specials > 0 {
+                    HStack(spacing: 10) {
+                        Image(systemName: "star.circle.fill")
+                            .foregroundColor(.yellow)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("حلقات خاصة")
+                                .font(.subheadline.weight(.semibold))
+                            Text("\(specials) حلقة خاصة (الموسم ٠) منفصلة عن ترقيم الحلقات الأساسي، فما تدخل في تقدمك.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 4)
                 }
             }
-            .padding(.vertical, 4)
             Text("اضغط أي حلقة لتعليمها مشاهدة أو إلغائها وحدها. الفجوات تنحفظ: مشاهدة ١ و٢ و٥ تعني الحلقة الجاية ٣.")
                 .font(.caption)
                 .foregroundColor(.secondary)
@@ -368,25 +642,101 @@ struct EntryDetailView: View {
         }
     }
 
-    private func episodeCell(_ episode: Int) -> some View {
+    private var flatEpisodeGrid: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 46), spacing: 8)], spacing: 8) {
+            ForEach(1...gridEpisodeCount, id: \.self) { episode in
+                episodeCell(episode)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func seasonGroupView(_ group: SeasonGroup) -> some View {
+        let watchedCount = group.episodes.filter { entry.watchedSet.contains($0) }.count
+        let fraction = group.episodes.isEmpty
+            ? 0.0
+            : Double(watchedCount) / Double(group.episodes.count)
+        let isExpanded = expandedSeasons.contains(group.seasonNumber)
+        let allWatched = watchedCount == group.episodes.count && !group.episodes.isEmpty
+        return VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation {
+                    if isExpanded {
+                        expandedSeasons.remove(group.seasonNumber)
+                    } else {
+                        expandedSeasons.insert(group.seasonNumber)
+                    }
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(group.title)
+                            .font(.headline)
+                            .foregroundColor(.primary)
+                        Text("\(watchedCount) / \(group.episodes.count) حلقة")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    if allWatched {
+                        Image(systemName: "checkmark.seal.fill")
+                            .foregroundColor(.green)
+                    }
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.bold())
+                        .foregroundColor(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            ProgressView(value: fraction)
+                .tint(Color.accentColor)
+
+            if isExpanded {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 46), spacing: 8)], spacing: 8) {
+                    ForEach(Array(group.episodes.enumerated()), id: \.offset) { pair in
+                        episodeCell(pair.element, displayNumber: pair.offset + 1)
+                    }
+                }
+                Button {
+                    pendingSeasonAction = SeasonAction(
+                        seasonNumber: group.seasonNumber,
+                        title: group.title,
+                        episodes: group.episodes,
+                        watched: !allWatched)
+                } label: {
+                    Label(
+                        allWatched ? "إلغاء تعليم الموسم كاملًا" : "علّم الموسم كاملًا مشاهدًا",
+                        systemImage: allWatched ? "xmark.circle" : "checkmark.circle.fill")
+                        .font(.footnote.bold())
+                }
+                .buttonStyle(.bordered)
+                .tint(Color.accentColor)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func episodeCell(_ episode: Int, displayNumber: Int? = nil) -> some View {
         let watched = entry.watchedSet.contains(episode)
         let isNext = episode == entry.nextEpisodeToWatch
         return Button {
             store.toggleEpisode(entry, episode: episode)
         } label: {
-            Text("\(episode)")
+            Text("\(displayNumber ?? episode)")
                 .font(.footnote.weight(isNext || watched ? .bold : .regular))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 9)
                 .background(
-                    watched ? Color.purple
-                        : (isNext ? Color.purple.opacity(0.35) : Color.secondary.opacity(0.14))
+                    watched ? Color.accentColor
+                        : (isNext ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.14))
                 )
                 .foregroundColor(watched || isNext ? .white : .secondary)
                 .cornerRadius(10)
                 .overlay(
                     RoundedRectangle(cornerRadius: 10)
-                        .stroke(isNext ? Color.purple : Color.clear, lineWidth: 1.5)
+                        .stroke(isNext ? Color.accentColor : Color.clear, lineWidth: 1.5)
                 )
         }
         .buttonStyle(.plain)
@@ -409,7 +759,7 @@ struct EntryDetailView: View {
                 ForEach(events.prefix(30)) { event in
                     HStack {
                         Label("الحلقة \(event.episode)", systemImage: "play.rectangle.fill")
-                            .foregroundColor(.purple)
+                            .foregroundColor(Color.accentColor)
                         Spacer()
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(Self.dateTimeFormatter.string(from: event.date))
@@ -499,9 +849,9 @@ struct EntryDetailView: View {
 
     private var posterPlaceholder: some View {
         ZStack {
-            Color.purple.opacity(0.18)
+            Color.accentColor.opacity(0.18)
             Image(systemName: "photo")
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
         }
     }
 

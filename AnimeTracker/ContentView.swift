@@ -50,7 +50,7 @@ struct ContentView: View {
                 }
                 .tag(4)
         }
-        .tint(.purple)
+        .tint(Color(hex: store.accentColorHex) ?? Color.accentColor)
         .preferredColorScheme(colorScheme)
         .environment(\.layoutDirection, store.interfaceDirection == "ltr" ? .leftToRight : .rightToLeft)
         .onAppear {

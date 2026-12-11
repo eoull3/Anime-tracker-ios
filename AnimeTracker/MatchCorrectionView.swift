@@ -77,7 +77,7 @@ struct MatchCorrectionView: View {
         VStack(spacing: 16) {
             Image(systemName: "key.fill")
                 .font(.system(size: 48))
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
             Text("يلزم مفتاح TMDB API")
                 .font(.title3.bold())
             Text("لتصحيح مطابقة الأنمي والبحث في TMDB، أضف مفتاح TMDB API الخاص بك من تبويب «الإعدادات»، ثم ارجع هنا. المفتاح يُحفظ على جهازك فقط.")
@@ -129,7 +129,7 @@ struct MatchCorrectionView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("الربط الحالي")
                     .font(.caption.bold())
-                    .foregroundColor(.purple)
+                    .foregroundColor(Color.accentColor)
                 Text(entry.title)
                     .font(.headline)
                     .lineLimit(2)
@@ -208,7 +208,7 @@ struct MatchCorrectionView: View {
                 }
             }
             .padding(.vertical, 11)
-            .background(Color.purple)
+            .background(Color.accentColor)
             .foregroundColor(.white)
             .cornerRadius(12)
             .buttonStyle(.plain)
@@ -248,7 +248,7 @@ struct MatchCorrectionView: View {
                         Task { await runSearch() }
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.purple)
+                    .tint(Color.accentColor)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
@@ -256,7 +256,7 @@ struct MatchCorrectionView: View {
                 VStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
                         .font(.title2)
-                        .foregroundColor(.purple)
+                        .foregroundColor(Color.accentColor)
                     Text("لا توجد نتائج لهذا البحث.")
                         .font(.subheadline.weight(.semibold))
                     Text("جرّب العنوان الأصلي أو اسمًا أقصر، وتأكد من الإملاء.")
@@ -343,7 +343,7 @@ struct MatchCorrectionView: View {
                         .foregroundColor(.green)
                 } else {
                     Image(systemName: "link")
-                        .foregroundColor(.purple)
+                        .foregroundColor(Color.accentColor)
                 }
             }
             .padding(12)
@@ -361,9 +361,9 @@ struct MatchCorrectionView: View {
 
     private var matchPosterPlaceholder: some View {
         ZStack {
-            Color.purple.opacity(0.18)
+            Color.accentColor.opacity(0.18)
             Image(systemName: "photo")
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
         }
     }
 

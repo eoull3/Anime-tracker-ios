@@ -114,8 +114,8 @@ struct ScheduleView: View {
                     .font(.caption.bold())
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Color.purple.opacity(0.14))
-                    .foregroundColor(.purple)
+                    .background(Color.accentColor.opacity(0.14))
+                    .foregroundColor(Color.accentColor)
                     .clipShape(Capsule())
             }
 
@@ -133,7 +133,7 @@ struct ScheduleView: View {
                                 .multilineTextAlignment(.leading)
                             Text("الحلقة \(item.episode)")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundColor(.purple)
+                                .foregroundColor(Color.accentColor)
                             if Calendar.current.isDateInToday(item.airDate) {
                                 Text("نزلت الآن")
                                     .font(.caption.bold())
@@ -168,7 +168,7 @@ struct ScheduleView: View {
         VStack(spacing: 14) {
             Image(systemName: "calendar.badge.exclamationmark")
                 .font(.system(size: 44))
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
             Text(weekItems.isEmpty
                  ? "ما عندنا مواعيد حلقات لهالأسبوع للحين"
                  : "المواعيد المعروفة لهالأسبوع قليلة")
@@ -197,12 +197,12 @@ struct ScheduleView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .tint(.purple)
+            .tint(Color.accentColor)
             .disabled(isRefreshing)
         }
         .frame(maxWidth: .infinity)
         .padding(18)
-        .background(Color.purple.opacity(0.08))
+        .background(Color.accentColor.opacity(0.08))
         .cornerRadius(18)
     }
 

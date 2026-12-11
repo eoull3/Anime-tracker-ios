@@ -121,6 +121,30 @@ final class Store: ObservableObject {
     @Published var interfaceDirection: String = "rtl" {
         didSet { UserDefaults.standard.set(interfaceDirection, forKey: Self.interfaceDirectionKey) }
     }
+    /// Accent colour hex (Anitr 2.7), applied app-wide via tint.
+    @Published var accentColorHex: String = AccentTheme.defaultHex {
+        didSet { UserDefaults.standard.set(accentColorHex, forKey: Self.accentColorHexKey) }
+    }
+    /// Region for TMDB watch providers (Anitr 2.7). Saudi default.
+    @Published var watchRegion: String = "SA" {
+        didSet { UserDefaults.standard.set(watchRegion, forKey: Self.watchRegionKey) }
+    }
+    /// Home section ids the user hid in Settings (Anitr 2.7).
+    @Published var hiddenHomeSections: [String] = [] {
+        didSet { UserDefaults.standard.set(hiddenHomeSections, forKey: Self.hiddenHomeSectionsKey) }
+    }
+
+    func isHomeSectionVisible(_ id: String) -> Bool {
+        !hiddenHomeSections.contains(id)
+    }
+
+    func setHomeSection(_ id: String, visible: Bool) {
+        if visible {
+            hiddenHomeSections.removeAll { $0 == id }
+        } else if !hiddenHomeSections.contains(id) {
+            hiddenHomeSections.append(id)
+        }
+    }
     /// Last imported friend list, restored on open.
     @Published private(set) var savedFriendList: SharedListExport?
 
@@ -129,6 +153,11 @@ final class Store: ObservableObject {
     @Published private(set) var recommendationsLoading: Bool = false
     @Published var recommendationsMessage: String?
     private var dismissedRecommendationIds: Set<String> = []
+
+    /// Trending/seasonal anime for the home row (Anitr 2.7),
+    /// from TMDB discover; empty without a TMDB key.
+    @Published private(set) var trendingAnime: [TMDBShow] = []
+    @Published private(set) var trendingLoading: Bool = false
 
     /// Last time a background refresh ran (nil if never).
     @Published private(set) var lastBackgroundRefreshDate: Date?
@@ -163,6 +192,9 @@ final class Store: ObservableObject {
     private static let trackedEpisodeNotificationsEnabledKey = "trackedEpisodeNotificationsEnabled"
     private static let appearanceModeKey = "appearanceMode"
     private static let interfaceDirectionKey = "interfaceDirection"
+    private static let accentColorHexKey = "accentColorHex"
+    private static let watchRegionKey = "watchRegion"
+    private static let hiddenHomeSectionsKey = "hiddenHomeSections"
     private static let recommendationsCacheKey = "recommendationsCacheV1"
     private static let recommendationsCacheDateKey = "recommendationsCacheDateV1"
     private static let recommendationsFingerprintKey = "recommendationsFingerprintV1"
@@ -220,6 +252,11 @@ final class Store: ObservableObject {
         }
         appearanceMode = UserDefaults.standard.string(forKey: Self.appearanceModeKey) ?? "system"
         interfaceDirection = UserDefaults.standard.string(forKey: Self.interfaceDirectionKey) ?? "rtl"
+        accentColorHex = UserDefaults.standard.string(forKey: Self.accentColorHexKey)
+            ?? AccentTheme.defaultHex
+        watchRegion = UserDefaults.standard.string(forKey: Self.watchRegionKey) ?? "SA"
+        hiddenHomeSections = UserDefaults.standard.stringArray(
+            forKey: Self.hiddenHomeSectionsKey) ?? []
         savedFriendList = Self.loadFriendList()
         dismissedRecommendationIds = Set(
             UserDefaults.standard.stringArray(forKey: Self.dismissedRecommendationsKey) ?? []
@@ -775,6 +812,7 @@ final class Store: ObservableObject {
         merged.hiddenFromTracking = existing.hiddenFromTracking
         merged.manuallyRemovedEpisodeNumbers = existing.manuallyRemovedEpisodeNumbers
         merged.upcomingEpisodes = candidate.upcomingEpisodes ?? existing.upcomingEpisodes
+        merged.specialsEpisodeCount = candidate.specialsEpisodeCount ?? existing.specialsEpisodeCount
         if existing.matchManuallyCorrected == true {
             // User corrected this match by hand: sync updates
             // progress only, never identity metadata.
@@ -1219,6 +1257,9 @@ final class Store: ObservableObject {
         let seasons = details.seasonInfos
         if !seasons.isEmpty {
             entry.seasons = seasons
+        }
+        if let specials = details.specialsEpisodeCount {
+            entry.specialsEpisodeCount = specials
         }
         if let year = details.firstAirYear {
             entry.firstAirYear = year
@@ -2462,6 +2503,251 @@ final class Store: ObservableObject {
             : String(format: "%.1f", rating)
     }
 
+
+    // MARK: - Anitr 2.7 (trending, seasons, providers, story)
+
+    /// Trending/seasonal anime row for Home, from TMDB discover
+    /// (popularity order). No-op without a TMDB key; titles already
+    /// in the list are filtered out by the view.
+    func loadTrendingAnime() async {
+        guard hasTMDBKey, !trendingLoading else { return }
+        trendingLoading = true
+        defer { trendingLoading = false }
+        if let response = try? await tmdbService.discoverAnime(
+            apiKey: tmdbApiKey, page: 1) {
+            trendingAnime = response.results
+        }
+    }
+
+    /// Adds a trending TMDB title to «مخطط» (details fetched for
+    /// episode count/seasons, list data as fallback).
+    func addTrendingToPlan(_ show: TMDBShow) async {
+        guard !contains(tmdbId: show.id) else { return }
+        let details = try? await tmdbService.details(apiKey: tmdbApiKey, id: show.id)
+        var genres = TMDBService.genreNames(for: details?.genres)
+        if genres.isEmpty {
+            genres = TMDBService.genreNames(for: show.genreIds)
+        }
+        let entry = AnimeEntry(
+            tmdbId: show.id,
+            title: details?.displayTitle ?? show.displayTitle,
+            originalTitle: details?.originalName ?? show.originalName ?? "",
+            posterPath: details?.posterPath ?? show.posterPath,
+            overview: details?.overview ?? show.overview ?? "",
+            totalEpisodes: details?.numberOfEpisodes ?? 0,
+            status: .plan,
+            genres: genres,
+            episodeRuntimeMinutes: details?.episodeRunTime?.first,
+            seasons: (details?.seasonInfos.isEmpty ?? true) ? nil : details?.seasonInfos,
+            mediaKind: "series",
+            firstAirYear: details?.firstAirYear,
+            englishTitle: details?.englishName,
+            specialsEpisodeCount: details?.specialsEpisodeCount
+        )
+        addOrUpdate(entry)
+    }
+
+    /// Marks a whole season's episodes watched/unwatched at once
+    /// (detail screen, Anitr 2.7), with the same manual-progress
+    /// bookkeeping as single-episode toggles: un-watching is
+    /// remembered so sync never re-adds it.
+    func setEpisodesWatched(_ entry: AnimeEntry, episodes: Set<Int>, watched: Bool) {
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        var updated = entries[index]
+        let oldSet = updated.watchedSet
+        var newSet = oldSet
+        if watched {
+            newSet.formUnion(episodes.filter { $0 > 0 })
+        } else {
+            newSet.subtract(episodes)
+        }
+        if updated.totalEpisodes > 0 {
+            newSet = newSet.filter { $0 <= updated.totalEpisodes }
+        }
+        guard newSet != oldSet else { return }
+        applyManualProgress(&updated, oldSet: oldSet, newSet: newSet)
+        entries[index] = updated
+        saveEntries()
+        reconcileEvents(
+            entryId: updated.id,
+            oldSet: oldSet,
+            newSet: updated.watchedSet,
+            date: Date(),
+            source: .manual,
+            durationMinutes: updated.episodeRuntimeMinutes
+        )
+        Task { await refreshNotifications() }
+    }
+
+    /// «وين تشاهده»: TMDB watch providers for the chosen region.
+    /// Nil when there is no key/TMDB id or TMDB has no data for
+    /// the region; the view explains which.
+    func loadWatchProviders(for entry: AnimeEntry) async -> TMDBWatchRegion? {
+        guard hasTMDBKey, let tmdbId = entry.tmdbId else { return nil }
+        return try? await tmdbService.watchProviders(
+            apiKey: tmdbApiKey,
+            id: tmdbId,
+            isMovie: entry.isMovie,
+            region: watchRegion
+        )
+    }
+
+    /// Fills a missing story/season breakdown on demand when the
+    /// detail screen opens (Anitr 2.7): TMDB first (Arabic story,
+    /// English fallback inside TMDBService), then Cinemeta, then
+    /// AniList. Identity fields are never overwritten, so a manual
+    /// match correction is respected; only empty fields fill in,
+    /// except the season map/specials which refresh from the
+    /// (possibly corrected) TMDB id.
+    func enrichEntryDetails(_ entry: AnimeEntry) async {
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        var updated = entries[index]
+        let needsOverview = updated.overview.trimmingCharacters(
+            in: .whitespacesAndNewlines).isEmpty
+        let needsSeasons = (updated.seasons ?? []).isEmpty && !updated.isMovie
+        guard needsOverview || needsSeasons || updated.specialsEpisodeCount == nil else {
+            return
+        }
+
+        if hasTMDBKey, let tmdbId = updated.tmdbId {
+            let details: TMDBDetails?
+            if updated.isMovie {
+                details = try? await tmdbService.movieDetails(apiKey: tmdbApiKey, id: tmdbId)
+            } else {
+                details = try? await tmdbService.details(apiKey: tmdbApiKey, id: tmdbId)
+            }
+            if let details {
+                if needsOverview, let overview = details.overview, !overview.isEmpty {
+                    updated.overview = overview
+                }
+                if !details.seasonInfos.isEmpty {
+                    updated.seasons = details.seasonInfos
+                }
+                if let specials = details.specialsEpisodeCount {
+                    updated.specialsEpisodeCount = specials
+                }
+                if updated.genres.isEmpty {
+                    updated.genres = TMDBService.genreNames(for: details.genres)
+                }
+                if updated.totalEpisodes == 0, let total = details.numberOfEpisodes {
+                    updated.totalEpisodes = total
+                }
+                if updated.episodeRuntimeMinutes == nil {
+                    updated.episodeRuntimeMinutes = details.episodeRunTime?.first
+                        ?? details.runtime
+                }
+            }
+        }
+
+        let stillNeedsOverview = updated.overview.trimmingCharacters(
+            in: .whitespacesAndNewlines).isEmpty
+        let stillNeedsSeasons = (updated.seasons ?? []).isEmpty && !updated.isMovie
+        if (stillNeedsOverview || stillNeedsSeasons), let imdbId = updated.imdbId,
+           let meta = try? await stremioService.fetchCinemeta(
+               imdbId: imdbId, type: updated.isMovie ? "movie" : "series") {
+            if stillNeedsOverview, let description = meta.description,
+               !description.isEmpty {
+                updated.overview = description
+            }
+            if stillNeedsSeasons {
+                var counts: [Int: Int] = [:]
+                var specials = 0
+                for video in meta.videos ?? [] {
+                    let season = video.season ?? 1
+                    if season == 0 {
+                        specials += 1
+                    } else {
+                        counts[season, default: 0] += 1
+                    }
+                }
+                let derived = counts.keys.sorted().map { season in
+                    SeasonInfo(
+                        seasonNumber: season,
+                        episodeCount: counts[season] ?? 0,
+                        name: nil,
+                        airDate: nil
+                    )
+                }
+                if !derived.isEmpty {
+                    updated.seasons = derived
+                }
+                if specials > 0, updated.specialsEpisodeCount == nil {
+                    updated.specialsEpisodeCount = specials
+                }
+                if updated.totalEpisodes == 0 {
+                    updated.totalEpisodes = counts.values.reduce(0, +)
+                }
+            }
+            if updated.genres.isEmpty, let genres = meta.genres {
+                updated.genres = genres
+            }
+        }
+
+        if updated.overview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let anilistId = updated.anilistId,
+           let story = await Self.fetchAniListStory(id: anilistId) {
+            updated.overview = story
+        }
+
+        updated.normalizeProgress()
+        // Re-resolve the index: sync may have reordered entries
+        // while we were fetching.
+        guard let freshIndex = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        var merged = entries[freshIndex]
+        if merged.overview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            merged.overview = updated.overview
+        }
+        if (merged.seasons ?? []).isEmpty {
+            merged.seasons = updated.seasons
+        }
+        if merged.specialsEpisodeCount == nil {
+            merged.specialsEpisodeCount = updated.specialsEpisodeCount
+        }
+        if merged.genres.isEmpty { merged.genres = updated.genres }
+        if merged.totalEpisodes == 0 { merged.totalEpisodes = updated.totalEpisodes }
+        if merged.episodeRuntimeMinutes == nil {
+            merged.episodeRuntimeMinutes = updated.episodeRuntimeMinutes
+        }
+        merged.normalizeProgress()
+        if merged != entries[freshIndex] {
+            entries[freshIndex] = merged
+            saveEntries()
+        }
+    }
+
+    /// Public AniList story lookup (no token needed), HTML stripped.
+    private static func fetchAniListStory(id: Int) async -> String? {
+        let query = "query ($id: Int) { Media(id: $id, type: ANIME) { description(asHtml: false) } }"
+        let payload: [String: Any] = [
+            "query": query,
+            "variables": ["id": id]
+        ]
+        guard let url = URL(string: "https://graphql.anilist.co"),
+              let body = try? JSONSerialization.data(withJSONObject: payload)
+        else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = body
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let dataObject = json["data"] as? [String: Any],
+              let media = dataObject["Media"] as? [String: Any],
+              let description = media["description"] as? String
+        else { return nil }
+        var text = description
+        text = text.replacingOccurrences(of: "<br>", with: "\n")
+        text = text.replacingOccurrences(of: "<br/>", with: "\n")
+        text = text.replacingOccurrences(of: "<br />", with: "\n")
+        if let regex = try? NSRegularExpression(pattern: "<[^>]+>") {
+            let range = NSRange(text.startIndex..., in: text)
+            text = regex.stringByReplacingMatches(
+                in: text, range: range, withTemplate: "")
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
 
     // MARK: - Background refresh
 

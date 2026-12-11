@@ -16,7 +16,7 @@ extension WatchStatus {
 
     var color: Color {
         switch self {
-        case .watching: return .purple
+        case .watching: return .accentColor
         case .completed: return .green
         case .plan: return .blue
         case .paused: return .orange
@@ -175,7 +175,7 @@ struct MyListView: View {
         VStack(spacing: 20) {
             Image(systemName: "play.tv.fill")
                 .font(.system(size: 60))
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
 
             VStack(spacing: 8) {
                 Text("قائمتك فارغة للحين")
@@ -201,7 +201,7 @@ struct MyListView: View {
                     .font(.headline)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
-                    .background(Color.purple)
+                    .background(Color.accentColor)
                     .foregroundColor(.white)
                     .clipShape(Capsule())
             }
@@ -226,7 +226,7 @@ struct MyListView: View {
                 .font(.footnote.bold())
                 .foregroundColor(.white)
                 .frame(width: 24, height: 24)
-                .background(Color.purple)
+                .background(Color.accentColor)
                 .clipShape(Circle())
             Text(text)
                 .font(.subheadline)
@@ -360,7 +360,7 @@ struct MyListView: View {
             .font(.footnote.weight(isSelected ? .bold : .regular))
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(isSelected ? Color.purple : Color.secondary.opacity(0.16))
+            .background(isSelected ? Color.accentColor : Color.secondary.opacity(0.16))
             .foregroundColor(isSelected ? .white : .primary)
             .clipShape(Capsule())
         }
@@ -399,9 +399,9 @@ private struct PosterView: View {
 
     private var placeholder: some View {
         ZStack {
-            Color.purple.opacity(0.18)
+            Color.accentColor.opacity(0.18)
             Image(systemName: "photo")
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
         }
     }
 }
@@ -427,9 +427,23 @@ private struct ContinueCard: View {
                 PosterView(entry: entry, width: 84, height: 120)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(entry.title)
-                        .font(.headline)
-                        .lineLimit(2)
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(entry.title)
+                            .font(.headline)
+                            .lineLimit(2)
+                        Spacer()
+                        Button {
+                            store.toggleFavorite(entry)
+                        } label: {
+                            Image(systemName: entry.favorite ? "heart.fill" : "heart")
+                                .font(.title3)
+                                .foregroundColor(entry.favorite ? .pink : .secondary)
+                                .frame(width: 40, height: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(
+                            entry.favorite ? "إزالة من المفضلة" : "إضافة إلى المفضلة")
+                    }
 
                     if isFinished {
                         Text("أنهيت كل الحلقات 🎉")
@@ -438,7 +452,7 @@ private struct ContinueCard: View {
                     } else {
                         Text("الحلقة التالية: \(entry.nextEpisodeToWatch ?? 0)")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundColor(.purple)
+                            .foregroundColor(Color.accentColor)
                         Text(nextEpisodeStatus)
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -447,7 +461,7 @@ private struct ContinueCard: View {
 
                     if entry.totalEpisodes > 0 {
                         ProgressView(value: entry.progressFraction)
-                            .tint(.purple)
+                            .tint(Color.accentColor)
                         Text("\(entry.watchedEpisodes) / \(entry.totalEpisodes) حلقة")
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -472,7 +486,7 @@ private struct ContinueCard: View {
                             .font(.subheadline.bold())
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
-                            .background(isFinished ? Color.secondary.opacity(0.3) : Color.purple)
+                            .background(isFinished ? Color.secondary.opacity(0.3) : Color.accentColor)
                             .foregroundColor(.white)
                             .cornerRadius(12)
                     }

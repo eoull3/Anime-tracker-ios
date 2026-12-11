@@ -265,6 +265,39 @@ struct TMDBService {
         return results
     }
 
+    /// Watch providers («وين تشاهده») for one region, cached
+    /// 3 days per title+region. Returns nil when TMDB has no
+    /// provider data for that region.
+    func watchProviders(
+        apiKey: String,
+        id: Int,
+        isMovie: Bool,
+        region: String
+    ) async throws -> TMDBWatchRegion? {
+        let kind = isMovie ? "movie" : "tv"
+        let cacheKey = "tmdb:providers:\(kind):\(id):\(region)"
+        if let cached = await MetadataCache.shared.data(forKey: cacheKey) {
+            if cached.isEmpty { return nil }
+            if let decoded = try? JSONDecoder().decode(TMDBWatchRegion.self, from: cached) {
+                return decoded
+            }
+        }
+        let response: TMDBWatchProvidersResponse = try await fetch(
+            path: "/3/\(kind)/\(id)/watch/providers",
+            apiKey: apiKey,
+            queryItems: []
+        )
+        let regionData = response.results?[region]
+        if let regionData, !regionData.isEmpty {
+            if let encoded = try? JSONEncoder().encode(regionData) {
+                await MetadataCache.shared.store(encoded, forKey: cacheKey, ttl: 3 * 24 * 60 * 60)
+            }
+            return regionData
+        }
+        await MetadataCache.shared.storeMissing(forKey: cacheKey, ttl: 24 * 60 * 60)
+        return nil
+    }
+
     // MARK: - Networking
 
     private func fetch<T: Decodable>(path: String, apiKey: String, queryItems: [URLQueryItem]) async throws -> T {

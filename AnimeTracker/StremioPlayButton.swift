@@ -203,7 +203,7 @@ struct StremioPlayButton: View {
             .foregroundColor(.white)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Color.purple, in: Capsule())
+            .background(Color.accentColor, in: Capsule())
         } else {
             HStack(spacing: 8) {
                 Image(systemName: "play.fill")
@@ -214,7 +214,7 @@ struct StremioPlayButton: View {
             .foregroundColor(.white)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
-            .background(Color.purple, in: RoundedRectangle(cornerRadius: 12))
+            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12))
         }
     }
 

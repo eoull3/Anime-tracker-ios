@@ -248,6 +248,7 @@ struct StatsView: View {
     var body: some View {
         ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    MonthlySummaryHomeCard()
                     if store.watchEvents.isEmpty {
                         emptyState
                     } else {
@@ -270,7 +271,7 @@ struct StatsView: View {
         VStack(spacing: 14) {
             Image(systemName: "chart.bar.fill")
                 .font(.system(size: 52))
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
             Text("ما عندك سجل مشاهدة للحين")
                 .font(.title3.bold())
                 .multilineTextAlignment(.center)
@@ -337,7 +338,7 @@ struct StatsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Image(systemName: systemImage)
                 .font(.title3)
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
             Text(value)
                 .font(.title2.bold())
             Text(title)
@@ -354,7 +355,7 @@ struct StatsView: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("أكثر الأنواع مشاهدة", systemImage: "theatermasks.fill")
                 .font(.headline)
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
 
             if topGenres.isEmpty {
                 Text("لا توجد أنواع مسجلة لحلقات هذه الفترة.")
@@ -373,7 +374,7 @@ struct StatsView: View {
                                 .foregroundColor(.secondary)
                         }
                         ProgressView(value: Double(genre.count) / Double(maxCount))
-                            .tint(.purple)
+                            .tint(Color.accentColor)
                     }
                 }
             }
@@ -426,12 +427,12 @@ struct StatsView: View {
             ZStack {
                 Circle()
                     .fill(achievement.isUnlocked
-                          ? Color.purple.opacity(0.22)
+                          ? Color.accentColor.opacity(0.22)
                           : Color.secondary.opacity(0.16))
                     .frame(width: 46, height: 46)
                 Image(systemName: achievement.systemImage)
                     .font(.title3)
-                    .foregroundColor(achievement.isUnlocked ? .purple : .secondary)
+                    .foregroundColor(achievement.isUnlocked ? Color.accentColor : .secondary)
             }
 
             VStack(alignment: .leading, spacing: 3) {
@@ -509,7 +510,7 @@ struct StatsView: View {
                     .lineLimit(2)
                 Text("الحلقة \(event.episode)")
                     .font(.caption.weight(.semibold))
-                    .foregroundColor(.purple)
+                    .foregroundColor(Color.accentColor)
                 HStack(spacing: 6) {
                     Text(Self.dateFormatter.string(from: event.date))
                     Text("•")
@@ -528,9 +529,9 @@ struct StatsView: View {
 
     private var statsPosterPlaceholder: some View {
         ZStack {
-            Color.purple.opacity(0.18)
+            Color.accentColor.opacity(0.18)
             Image(systemName: "photo")
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
         }
     }
 

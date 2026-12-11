@@ -135,7 +135,7 @@ struct FriendsView: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "person.2.fill")
                 .font(.title2)
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
             VStack(alignment: .leading, spacing: 4) {
                 Text("قارن قائمتك مع صديقك")
                     .font(.headline)
@@ -185,7 +185,7 @@ struct FriendsView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .background(Color.purple)
+                    .background(Color.accentColor)
                     .foregroundColor(.white)
                     .cornerRadius(14)
                 }
@@ -409,7 +409,7 @@ struct FriendsView: View {
         VStack(alignment: .leading, spacing: 12) {
             Label(title, systemImage: systemImage)
                 .font(.title3.bold())
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
 
             if isEmpty {
                 Text(emptyText)
@@ -446,7 +446,7 @@ struct FriendsView: View {
                     .foregroundColor(.secondary)
                 Text("صديقك: \(progressText(for: pair.friend)) • \(pair.friend.status.shortLabel)")
                     .font(.caption)
-                    .foregroundColor(.purple)
+                    .foregroundColor(Color.accentColor)
             }
             Spacer()
         }
@@ -491,7 +491,7 @@ struct FriendsView: View {
                     .font(.footnote.bold())
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(Color.purple)
+                    .background(Color.accentColor)
                     .foregroundColor(.white)
                     .clipShape(Capsule())
             }
@@ -554,9 +554,9 @@ struct FriendsView: View {
 
     private var friendPosterPlaceholder: some View {
         ZStack {
-            Color.purple.opacity(0.18)
+            Color.accentColor.opacity(0.18)
             Image(systemName: "photo")
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
         }
     }
 

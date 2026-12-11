@@ -127,7 +127,7 @@ struct SettingsView: View {
                     .padding(.vertical, 6)
             }
             .buttonStyle(.borderedProminent)
-            .tint(.purple)
+            .tint(Color.accentColor)
         }
         .padding(.vertical, 4)
     }
@@ -151,7 +151,7 @@ struct SettingsView: View {
                         .padding(.vertical, 8)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.purple)
+                .tint(Color.accentColor)
             }
 
             HStack(spacing: 10) {
@@ -203,7 +203,7 @@ struct SettingsView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .tint(.purple)
+            .tint(Color.accentColor)
             .disabled(store.stremioSyncing)
 
             Button {
@@ -312,7 +312,7 @@ struct SettingsView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.purple)
+                .tint(Color.accentColor)
                 .disabled(store.anilistSyncing)
 
                 Button {
@@ -323,7 +323,7 @@ struct SettingsView: View {
                         .padding(.vertical, 6)
                 }
                 .buttonStyle(.bordered)
-                .tint(.purple)
+                .tint(Color.accentColor)
                 .disabled(store.anilistSyncing)
                 .confirmationDialog(
                     "استيراد قائمتك من AniList؟",
@@ -384,7 +384,7 @@ struct SettingsView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.purple)
+                .tint(Color.accentColor)
                 .disabled(store.anilistLoggingIn
                     || store.effectiveAniListClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -426,7 +426,7 @@ struct SettingsView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.purple)
+                .tint(Color.accentColor)
                 .disabled(store.malSyncing)
 
                 Button {
@@ -437,7 +437,7 @@ struct SettingsView: View {
                         .padding(.vertical, 6)
                 }
                 .buttonStyle(.bordered)
-                .tint(.purple)
+                .tint(Color.accentColor)
                 .disabled(store.malSyncing)
                 .confirmationDialog(
                     "استيراد قائمتك من MyAnimeList؟",
@@ -498,7 +498,7 @@ struct SettingsView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.purple)
+                .tint(Color.accentColor)
                 .disabled(store.malLoggingIn
                     || store.effectiveMALClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -564,11 +564,11 @@ struct SettingsView: View {
                     Spacer()
                     Text("\(store.watchThresholdPercent)%")
                         .font(.headline)
-                        .foregroundColor(.purple)
+                        .foregroundColor(Color.accentColor)
                         .environment(\.layoutDirection, .leftToRight)
                 }
                 Slider(value: watchThresholdBinding, in: 50...100, step: 5)
-                    .tint(.purple)
+                    .tint(Color.accentColor)
                 Stepper(
                     "العتبة: \(store.watchThresholdPercent)%",
                     value: $store.watchThresholdPercent,
@@ -597,7 +597,7 @@ struct SettingsView: View {
             Toggle(isOn: $store.trackedEpisodeNotificationsEnabled) {
                 Label("إشعار عند تسجيل حلقة جديدة", systemImage: "bell.badge.fill")
             }
-            .tint(.purple)
+            .tint(Color.accentColor)
 
             if store.notificationsAuthorized {
                 Label("التنبيهات مفعّلة", systemImage: "bell.fill")
@@ -619,7 +619,7 @@ struct SettingsView: View {
                         .padding(.vertical, 6)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.purple)
+                .tint(Color.accentColor)
             }
         } header: {
             Text("التتبع والتنبيهات")
@@ -646,7 +646,7 @@ struct SettingsView: View {
             Toggle(isOn: $excludeNotesFromBackup) {
                 Label("بدون ملاحظات", systemImage: "note.text.badge.minus")
             }
-            .tint(.purple)
+            .tint(Color.accentColor)
 
             if let backupURL {
                 ShareLink(item: backupURL) {
@@ -738,7 +738,7 @@ struct SettingsView: View {
                     }
                 } icon: {
                     Image(systemName: "person.2.fill")
-                        .foregroundColor(.purple)
+                        .foregroundColor(Color.accentColor)
                 }
                 .padding(.vertical, 4)
             }
@@ -873,6 +873,28 @@ struct SettingsView: View {
 
     // MARK: - Appearance
 
+    /// Home sections the user can show/hide (Anitr 2.7), in the
+    /// same order they appear on Home.
+    private static let homeSectionOptions: [(id: String, title: String)] = [
+        ("continue", "أكمل المشاهدة"),
+        ("recent", "تم تتبعها مؤخرًا"),
+        ("upcoming", "الحلقة القادمة"),
+        ("favorites", "مفضلاتي"),
+        ("monthly", "ملخص الشهر"),
+        ("recommendations", "مقترح لك"),
+        ("trending", "رائج هالموسم"),
+        ("completed", "أكملتها مؤخرًا"),
+        ("planned", "لسى ما بديتها"),
+        ("stale", "نسيت أنمي؟")
+    ]
+
+    private var accentColorBinding: Binding<Color> {
+        Binding(
+            get: { Color(hex: store.accentColorHex) ?? Color.accentColor },
+            set: { store.accentColorHex = $0.hexString }
+        )
+    }
+
     private var appearanceSection: some View {
         Section {
             Picker("المظهر", selection: $store.appearanceMode) {
@@ -883,6 +905,87 @@ struct SettingsView: View {
             Picker("اتجاه الواجهة", selection: $store.interfaceDirection) {
                 Text("عربي (يمين لليسار)").tag("rtl")
                 Text("يسار لليمين").tag("ltr")
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("لون التطبيق")
+                    .font(.subheadline.weight(.semibold))
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 44), spacing: 10)],
+                    spacing: 10
+                ) {
+                    ForEach(AccentTheme.presets) { preset in
+                        Button {
+                            store.accentColorHex = preset.hex
+                        } label: {
+                            Circle()
+                                .fill(preset.color)
+                                .frame(width: 40, height: 40)
+                                .overlay(
+                                    Circle().stroke(
+                                        store.accentColorHex.uppercased() == preset.hex
+                                            ? Color.primary : Color.clear,
+                                        lineWidth: 3)
+                                )
+                                .overlay(
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.bold())
+                                        .foregroundColor(.white)
+                                        .opacity(
+                                            store.accentColorHex.uppercased() == preset.hex
+                                                ? 1 : 0)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("لون \(preset.name)")
+                    }
+                }
+                ColorPicker("لون مخصص", selection: accentColorBinding, supportsOpacity: false)
+                HStack(spacing: 10) {
+                    Text("معاينة")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                    Label("زر", systemImage: "play.fill")
+                        .font(.footnote.bold())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color(hex: store.accentColorHex) ?? Color.accentColor)
+                        .foregroundColor(.white)
+                        .clipShape(Capsule())
+                    ProgressView(value: 0.65)
+                        .tint(Color(hex: store.accentColorHex) ?? Color.accentColor)
+                        .frame(width: 90)
+                    Spacer()
+                    Button("إعادة للبنفسجي") {
+                        store.accentColorHex = AccentTheme.defaultHex
+                    }
+                    .font(.footnote)
+                }
+            }
+            .padding(.vertical, 4)
+
+            Picker("منطقة منصات العرض", selection: $store.watchRegion) {
+                Text("السعودية").tag("SA")
+                Text("الإمارات").tag("AE")
+                Text("الكويت").tag("KW")
+                Text("قطر").tag("QA")
+                Text("مصر").tag("EG")
+                Text("أمريكا").tag("US")
+                Text("بريطانيا").tag("GB")
+                Text("اليابان").tag("JP")
+            }
+            Text("تُستخدم في قسم «وين تشاهده» بصفحة الأنمي لعرض منصات البث والشراء المتوفرة في منطقتك.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+
+            DisclosureGroup("أقسام الرئيسية") {
+                ForEach(Array(Self.homeSectionOptions.enumerated()), id: \.offset) { pair in
+                    Toggle(pair.element.title, isOn: Binding(
+                        get: { store.isHomeSectionVisible(pair.element.id) },
+                        set: { store.setHomeSection(pair.element.id, visible: $0) }
+                    ))
+                    .tint(Color.accentColor)
+                }
             }
             if let recovery = store.dataRecoveryMessage {
                 Label(recovery, systemImage: "externaldrive.badge.checkmark")
@@ -1024,7 +1127,7 @@ struct SettingsView: View {
     private func signingStep(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "checkmark.circle")
-                .foregroundColor(.purple)
+                .foregroundColor(Color.accentColor)
             Text(text)
                 .font(.footnote)
                 .foregroundColor(.secondary)
@@ -1039,7 +1142,7 @@ struct SettingsView: View {
             HStack {
                 Text("Anitr")
                 Spacer()
-                Text("الإصدار 2.6")
+                Text("الإصدار 2.7")
                     .foregroundColor(.secondary)
             }
             Text("قائمتك ومفاتيحك محفوظة على جهازك فقط.")
