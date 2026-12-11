@@ -273,16 +273,12 @@ struct FriendsView: View {
         }
     }
 
-    private func handleImport(_ result: Result<[URL], Error>) {
+    private func handleImport(_ result: Result<URL, Error>) {
         importError = nil
         switch result {
         case .failure:
             importError = "تعذّر فتح الملف. تأكد إنك اخترت ملف JSON صحيح وجرّب مرة ثانية."
-        case .success(let urls):
-            guard let url = urls.first else {
-                importError = "ما اخترت أي ملف. جرّب مرة ثانية."
-                return
-            }
+        case .success(let url):
             let isScoped = url.startAccessingSecurityScopedResource()
             defer {
                 if isScoped {
