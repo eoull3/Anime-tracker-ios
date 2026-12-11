@@ -19,21 +19,38 @@ struct ContentView: View {
                 }
                 .tag(1)
 
+            StatsView()
+                .tabItem {
+                    Label("إحصائيات", systemImage: "chart.bar.fill")
+                }
+                .tag(2)
+
+            FriendsView()
+                .tabItem {
+                    Label("الأصدقاء", systemImage: "person.2.fill")
+                }
+                .tag(3)
+
             SettingsView()
                 .tabItem {
                     Label("الإعدادات", systemImage: "gearshape.fill")
                 }
-                .tag(2)
+                .tag(4)
         }
         .tint(.purple)
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .rightToLeft)
         .onAppear {
             store.syncStremioIfConnected()
+            Task {
+                await store.refreshNotificationStatus()
+                await store.refreshNextEpisodeInfo()
+            }
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
                 store.syncStremioIfConnected()
+                Task { await store.refreshNotifications() }
             }
         }
     }

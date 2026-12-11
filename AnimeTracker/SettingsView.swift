@@ -12,6 +12,9 @@ struct SettingsView: View {
     @State private var connectMessage: String?
     @State private var pollTask: Task<Void, Never>?
 
+    @State private var anilistTokenInput = ""
+    @State private var malTokenInput = 
+
     private let stremioService = StremioService()
 
     var body: some View {
@@ -19,6 +22,9 @@ struct SettingsView: View {
             Form {
                 tmdbSection
                 stremioSection
+                anilistSection
+                malSection
+                notificationsSection
                 aboutSection
             }
             .navigationTitle("الإعدادات")
@@ -269,6 +275,177 @@ struct SettingsView: View {
         connectMessage = "أُلغي الربط."
     }
 
+    // MARK: - AniList
+
+    private var anilistSection: some View {
+        Section {
+            if store.anilistConnected {
+                Label("مرتبط بـ AniList", systemImage: "checkmark.circle.fill")
+                    .foregroundColor(.green)
+                Button {
+                    Task { await store.syncAniList() }
+                } label: {
+                    if store.anilistSyncing {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("جارٍ المزامنة…")
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                    } else {
+                        Label("مزامنة قائمتي إلى AniList", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.purple)
+                .disabled(store.anilistSyncing)
+
+                Button(role: .destructive) {
+                    store.disconnectAniList()
+                    anilistTokenInput = ""
+                } label: {
+                    Label("فصل AniList", systemImage: "link.badge.minus")
+                        .frame(maxWidth: .infinity)
+                }
+            } else {
+                SecureField("Access Token الخاص بـ AniList", text: $anilistTokenInput)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                    .environment(\.layoutDirection, .leftToRight)
+                Button {
+                    store.saveAniListToken(anilistTokenInput)
+                    anilistTokenInput = ""
+                    store.anilistMessage = store.anilistConnected
+                        ? "حُفظ التوكن على جهازك. اضغط مزامنة لرفع قائمتك."
+                        : "أدخل التوكن أولًا."
+                } label: {
+                    Label("حفظ التوكن وربط AniList", systemImage: "link")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.purple)
+                .disabled(anilistTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            if let message = store.anilistMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        } header: {
+            Text("AniList")
+        } footer: {
+            Text("للحصول على التوكن: سجّل دخولك في anilist.co، ثم افتح anilist.co/api/v2/oauth/authorize?client_id=... بعد إنشاء تطبيق API من إعدادات حسابك (Settings ثم Developer)، أو استخدم أداة توليد توكن شخصي. الصق Access Token هنا؛ يُحفظ في Keychain ويُستخدم لرفع تقدمك وحالتك وتقييمك فقط.")
+        }
+    }
+
+    // MARK: - MyAnimeList
+
+    private var malSection: some View {
+        Section {
+            if store.malConnected {
+                Label("مرتبط بـ MyAnimeList", systemImage: "checkmark.circle.fill")
+                    .foregroundColor(.green)
+                Button {
+                    Task { await store.syncMyAnimeList() }
+                } label: {
+                    if store.malSyncing {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("جارٍ المزامنة…")
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                    } else {
+                        Label("مزامنة قائمتي إلى MyAnimeList", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.purple)
+                .disabled(store.malSyncing)
+
+                Button(role: .destructive) {
+                    store.disconnectMAL()
+                    malTokenInput = ""
+                } label: {
+                    Label("فصل MyAnimeList", systemImage: "link.badge.minus")
+                        .frame(maxWidth: .infinity)
+                }
+            } else {
+                SecureField("Access Token الخاص بـ MyAnimeList", text: $malTokenInput)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                    .environment(\.layoutDirection, .leftToRight)
+                Button {
+                    store.saveMALToken(malTokenInput)
+                    malTokenInput = ""
+                    store.malMessage = store.malConnected
+                        ? "حُفظ التوكن على جهازك. اضغط مزامنة لرفع قائمتك."
+                        : "أدخل التوكن أولًا."
+                } label: {
+                    Label("حفظ التوكن وربط MyAnimeList", systemImage: "link")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.purple)
+                .disabled(malTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            if let message = store.malMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        } header: {
+            Text("MyAnimeList")
+        } footer: {
+            Text("للحصول على التوكن: من حسابك في myanimelist.net افتح Account Settings ثم API وأنشئ تطبيقًا، ثم أكمل تدفق OAuth للحصول على Access Token والصقه هنا. يُحفظ في Keychain ويُستخدم لرفع تقدمك وحالتك وتقييمك فقط. انتبه: توكن MAL ينتهي بعد فترة ويحتاج تجديدًا.")
+        }
+    }
+
+    // MARK: - Notifications
+
+    private var notificationsSection: some View {
+        Section {
+            if store.notificationsAuthorized {
+                Label("التنبيهات مفعّلة", systemImage: "bell.fill")
+                    .foregroundColor(.green)
+                Button {
+                    Task {
+                        await store.refreshNextEpisodeInfo()
+                    }
+                } label: {
+                    Label("تحديث مواعيد الحلقات والتنبيهات", systemImage: "arrow.triangle.2.circlepath")
+                }
+            } else {
+                Button {
+                    Task { await store.requestNotificationPermission() }
+                } label: {
+                    Label("تفعيل التنبيهات", systemImage: "bell.badge.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.purple)
+            }
+        } header: {
+            Text("التنبيهات")
+        } footer: {
+            Text("بننبّهك عند نزول حلقة جديدة للأنميات اللي تتابعها (إذا عرفنا موعدها من TMDB)، وبنذكّرك إذا وقفت عن أنمي أسبوعين: «نسيت أنمي؟». كلها تنبيهات محلية من جهازك.")
+        }
+    }
+
     // MARK: - About
 
     private var aboutSection: some View {
@@ -276,7 +453,7 @@ struct SettingsView: View {
             HStack {
                 Text("Anitr")
                 Spacer()
-                Text("الإصدار 1.0")
+                Text("الإصدار 2.0")
                     .foregroundColor(.secondary)
             }
             Text("قائمتك ومفاتيحك محفوظة على جهازك فقط.")

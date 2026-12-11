@@ -150,6 +150,9 @@ struct TMDBService {
                 if overviewEmpty { details.overview = english.overview }
                 if nameEmpty { details.name = english.name }
                 if details.posterPath == nil { details.posterPath = english.posterPath }
+                if details.nextEpisodeToAir == nil { details.nextEpisodeToAir = english.nextEpisodeToAir }
+                if details.lastEpisodeToAir == nil { details.lastEpisodeToAir = english.lastEpisodeToAir }
+                if details.episodeRunTime == nil { details.episodeRunTime = english.episodeRunTime }
             }
         }
         return details

@@ -1,0 +1,529 @@
+import SwiftUI
+
+// MARK: - Period
+
+private enum StatsPeriod: String, CaseIterable, Identifiable {
+    case month = "شهري"
+    case year = "سنوي"
+
+    var id: String { rawValue }
+
+    var calendarComponent: Calendar.Component {
+        switch self {
+        case .month: return .month
+        case .year: return .year
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .month: return "هذا الشهر"
+        case .year: return "هذه السنة"
+        }
+    }
+}
+
+private struct StatsGenreCount: Identifiable {
+    let name: String
+    let count: Int
+
+    var id: String { name }
+}
+
+// MARK: - Achievement
+
+private struct StatsAchievement: Identifiable {
+    let id: String
+    let title: String
+    let detail: String
+    let systemImage: String
+    let isUnlocked: Bool
+    let progressText: String
+}
+
+// MARK: - Stats
+
+struct StatsView: View {
+    @EnvironmentObject private var store: Store
+    @State private var period: StatsPeriod = .month
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
+    // MARK: Derived data
+
+    private var entriesById: [UUID: AnimeEntry] {
+        Dictionary(store.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private var periodEvents: [WatchEvent] {
+        let calendar = Calendar.current
+        let now = Date()
+        return store.watchEvents.filter {
+            calendar.isDate($0.date, equalTo: now, toGranularity: period.calendarComponent)
+        }
+    }
+
+    private func minutes(for event: WatchEvent) -> Int {
+        if let duration = event.durationMinutes, duration > 0 {
+            return duration
+        }
+        if let runtime = entriesById[event.entryId]?.episodeRuntimeMinutes, runtime > 0 {
+            return runtime
+        }
+        return 24
+    }
+
+    private var periodMinutes: Int {
+        periodEvents.reduce(0) { $0 + minutes(for: $1) }
+    }
+
+    private var periodHoursText: String {
+        if periodMinutes < 60 {
+            return "\(periodMinutes) دقيقة"
+        }
+        let hours = Double(periodMinutes) / 60
+        if hours.truncatingRemainder(dividingBy: 1) == 0 {
+            return "\(Int(hours)) ساعة"
+        }
+        return "\(String(format: "%.1f", hours)) ساعة"
+    }
+
+    /// Most-watched genres in the selected period, counting each
+    /// genre once per watched episode.
+    private var topGenres: [StatsGenreCount] {
+        var counts: [String: Int] = [:]
+        for event in periodEvents {
+            guard let entry = entriesById[event.entryId] else { continue }
+            for genre in Set(entry.genres) where !genre.isEmpty {
+                counts[genre, default: 0] += 1
+            }
+        }
+        let sorted = counts
+            .map { StatsGenreCount(name: $0.key, count: $0.value) }
+            .sorted {
+                if $0.count != $1.count { return $0.count > $1.count }
+                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+        return Array(sorted.prefix(5))
+    }
+
+    private var completedCount: Int {
+        store.entries.filter { $0.status == .completed || $0.isFinished }.count
+    }
+
+    private var favoritesCount: Int {
+        store.entries.filter { $0.favorite }.count
+    }
+
+    // MARK: Streaks (all-time)
+
+    private var watchedDays: Set<Date> {
+        let calendar = Calendar.current
+        return Set(store.watchEvents.map { calendar.startOfDay(for: $0.date) })
+    }
+
+    private var currentStreak: Int {
+        let calendar = Calendar.current
+        let days = watchedDays
+        var day = calendar.startOfDay(for: Date())
+        // A streak is still alive if the last watch was yesterday.
+        if !days.contains(day) {
+            guard let yesterday = calendar.date(byAdding: .day, value: -1, to: day),
+                  days.contains(yesterday) else {
+                return 0
+            }
+            day = yesterday
+        }
+        var streak = 0
+        while days.contains(day) {
+            streak += 1
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: day) else { break }
+            day = previous
+        }
+        return streak
+    }
+
+    private var longestStreak: Int {
+        let calendar = Calendar.current
+        var longest = 0
+        var running = 0
+        var previousDay: Date?
+        for day in watchedDays.sorted() {
+            if let previousDay,
+               let next = calendar.date(byAdding: .day, value: 1, to: previousDay),
+               next == day {
+                running += 1
+            } else {
+                running = 1
+            }
+            longest = max(longest, running)
+            previousDay = day
+        }
+        return longest
+    }
+
+    private var maxEpisodesInOneDay: Int {
+        let calendar = Calendar.current
+        var counts: [Date: Int] = [:]
+        for event in store.watchEvents {
+            counts[calendar.startOfDay(for: event.date), default: 0] += 1
+        }
+        return counts.values.max() ?? 0
+    }
+
+    private var achievements: [StatsAchievement] {
+        let total = store.watchEvents.count
+        return [
+            StatsAchievement(
+                id: "first-episode",
+                title: "أول حلقة",
+                detail: "سجّل مشاهدة أول حلقة لك.",
+                systemImage: "play.circle.fill",
+                isUnlocked: total >= 1,
+                progressText: "\(min(total, 1)) / 1"
+            ),
+            StatsAchievement(
+                id: "marathon",
+                title: "ماراثون",
+                detail: "شاهد 10 حلقات في يوم واحد.",
+                systemImage: "flame.fill",
+                isUnlocked: maxEpisodesInOneDay >= 10,
+                progressText: "\(min(maxEpisodesInOneDay, 10)) / 10"
+            ),
+            StatsAchievement(
+                id: "hundred-episodes",
+                title: "مئة حلقة",
+                detail: "شاهد 100 حلقة إجمالًا.",
+                systemImage: "trophy.fill",
+                isUnlocked: total >= 100,
+                progressText: "\(min(total, 100)) / 100"
+            ),
+            StatsAchievement(
+                id: "week-streak",
+                title: "أسبوع متواصل",
+                detail: "شاهد حلقة كل يوم لمدة 7 أيام متتالية.",
+                systemImage: "calendar.badge.checkmark",
+                isUnlocked: longestStreak >= 7,
+                progressText: "\(min(longestStreak, 7)) / 7"
+            ),
+            StatsAchievement(
+                id: "finish-anime",
+                title: "إكمال أنمي",
+                detail: "أنهِ مشاهدة أنمي كامل.",
+                systemImage: "checkmark.seal.fill",
+                isUnlocked: completedCount >= 1,
+                progressText: "\(min(completedCount, 1)) / 1"
+            ),
+            StatsAchievement(
+                id: "ten-favorites",
+                title: "عاشق الأنمي",
+                detail: "أضف 10 أنميات إلى المفضلة.",
+                systemImage: "heart.fill",
+                isUnlocked: favoritesCount >= 10,
+                progressText: "\(min(favoritesCount, 10)) / 10"
+            )
+        ]
+    }
+
+    private var recentEvents: [WatchEvent] {
+        Array(store.watchEvents.sorted { $0.date > $1.date }.prefix(10))
+    }
+
+    // MARK: Body
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if store.watchEvents.isEmpty {
+                        emptyState
+                    } else {
+                        periodSection
+                        streakSection
+                    }
+                    achievementsSection
+                    if !recentEvents.isEmpty {
+                        recentSection
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("إحصائيات")
+        }
+    }
+
+    // MARK: - Empty state
+
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "chart.bar.fill")
+                .font(.system(size: 52))
+                .foregroundColor(.purple)
+            Text("ما عندك سجل مشاهدة للحين")
+                .font(.title3.bold())
+                .multilineTextAlignment(.center)
+            Text("سجّل أول حلقة تشاهدها، وبتبدأ إحصائياتك وسلسلة أيامك وإنجازاتك تظهر هنا.")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .padding(.horizontal, 16)
+        .background(Color.secondary.opacity(0.12))
+        .cornerRadius(18)
+    }
+
+    // MARK: - Period stats
+
+    private var periodSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Picker("الفترة", selection: $period) {
+                ForEach(StatsPeriod.allCases) { option in
+                    Text(option.rawValue).tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Text(period.title)
+                .font(.title3.bold())
+
+            LazyVGrid(columns: columns, spacing: 12) {
+                statCard(
+                    title: "حلقات شاهدتها",
+                    value: "\(periodEvents.count)",
+                    systemImage: "play.rectangle.fill"
+                )
+                statCard(
+                    title: "ساعات تقديرية",
+                    value: periodHoursText,
+                    systemImage: "clock.fill"
+                )
+                statCard(
+                    title: "أنميات مكتملة (إجمالًا)",
+                    value: "\(completedCount)",
+                    systemImage: "checkmark.circle.fill"
+                )
+                statCard(
+                    title: "في المفضلة (إجمالًا)",
+                    value: "\(favoritesCount)",
+                    systemImage: "heart.fill"
+                )
+            }
+
+            genresCard
+        }
+    }
+
+    private func statCard(title: String, value: String, systemImage: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Image(systemName: systemImage)
+                .font(.title3)
+                .foregroundColor(.purple)
+            Text(value)
+                .font(.title2.bold())
+            Text(title)
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color.secondary.opacity(0.12))
+        .cornerRadius(16)
+    }
+
+    private var genresCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("أكثر الأنواع مشاهدة", systemImage: "theatermasks.fill")
+                .font(.headline)
+                .foregroundColor(.purple)
+
+            if topGenres.isEmpty {
+                Text("لا توجد أنواع مسجلة لحلقات هذه الفترة.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            } else {
+                let maxCount = topGenres.map { $0.count }.max() ?? 1
+                ForEach(topGenres) { genre in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(genre.name)
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text("\(genre.count) حلقة")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        ProgressView(value: Double(genre.count) / Double(maxCount))
+                            .tint(.purple)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color.secondary.opacity(0.12))
+        .cornerRadius(16)
+    }
+
+    // MARK: - Streaks
+
+    private var streakSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("سلسلة المشاهدة")
+                .font(.title3.bold())
+
+            LazyVGrid(columns: columns, spacing: 12) {
+                statCard(
+                    title: "أيام متتالية حاليًا",
+                    value: "\(currentStreak)",
+                    systemImage: "flame.fill"
+                )
+                statCard(
+                    title: "أطول سلسلة",
+                    value: "\(longestStreak)",
+                    systemImage: "bolt.fill"
+                )
+            }
+        }
+    }
+
+    // MARK: - Achievements
+
+    private var achievementsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("الإنجازات")
+                .font(.title3.bold())
+
+            VStack(spacing: 10) {
+                ForEach(achievements) { achievement in
+                    achievementRow(achievement)
+                }
+            }
+        }
+    }
+
+    private func achievementRow(_ achievement: StatsAchievement) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(achievement.isUnlocked
+                          ? Color.purple.opacity(0.22)
+                          : Color.secondary.opacity(0.16))
+                    .frame(width: 46, height: 46)
+                Image(systemName: achievement.systemImage)
+                    .font(.title3)
+                    .foregroundColor(achievement.isUnlocked ? .purple : .secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(achievement.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(achievement.isUnlocked ? .primary : .secondary)
+                Text(achievement.detail)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 3) {
+                Image(systemName: achievement.isUnlocked ? "lock.open.fill" : "lock.fill")
+                    .font(.caption)
+                    .foregroundColor(achievement.isUnlocked ? .green : .secondary)
+                Text(achievement.isUnlocked ? "مفتوح" : achievement.progressText)
+                    .font(.caption.bold())
+                    .foregroundColor(achievement.isUnlocked ? .green : .secondary)
+            }
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(achievement.isUnlocked ? 0.14 : 0.08))
+        .cornerRadius(16)
+        .opacity(achievement.isUnlocked ? 1 : 0.75)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            "\(achievement.title)، \(achievement.detail) \(achievement.isUnlocked ? "مفتوح" : "مقفل، التقدم \(achievement.progressText)")"
+        )
+    }
+
+    // MARK: - Recent events
+
+    private var recentSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("آخر المشاهدات")
+                .font(.title3.bold())
+
+            VStack(spacing: 10) {
+                ForEach(recentEvents) { event in
+                    recentRow(event)
+                }
+            }
+        }
+    }
+
+    private func recentRow(_ event: WatchEvent) -> some View {
+        let entry = entriesById[event.entryId]
+        return HStack(spacing: 12) {
+            AsyncImage(url: entry?.posterURL) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFill()
+                case .failure:
+                    statsPosterPlaceholder
+                case .empty:
+                    ZStack {
+                        statsPosterPlaceholder
+                        ProgressView()
+                    }
+                @unknown default:
+                    statsPosterPlaceholder
+                }
+            }
+            .frame(width: 44, height: 64)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(entry?.title ?? "أنمي محذوف من قائمتك")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+                Text("الحلقة \(event.episode)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.purple)
+                HStack(spacing: 6) {
+                    Text(Self.dateFormatter.string(from: event.date))
+                    Text("•")
+                    Text(event.source.label)
+                }
+                .font(.caption)
+                .foregroundColor(.secondary)
+            }
+
+            Spacer()
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.10))
+        .cornerRadius(16)
+    }
+
+    private var statsPosterPlaceholder: some View {
+        ZStack {
+            Color.purple.opacity(0.18)
+            Image(systemName: "photo")
+                .foregroundColor(.purple)
+        }
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+}

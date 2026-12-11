@@ -1,0 +1,174 @@
+import Foundation
+import UserNotifications
+
+/// Local notifications for Anitr:
+/// - a new-episode alert on the air date of the next episode, and
+/// - a gentle "forgot this anime?" nudge after 14 days without activity.
+///
+/// Identifiers are stable per entry (`anitr.next.<id>` /
+/// `anitr.stale.<id>`), and every refresh first removes all pending
+/// `anitr.` requests, so rescheduling never duplicates a notification.
+enum NotificationService {
+
+    /// Asks for notification permission. Returns whether it was granted.
+    static func requestAuthorization() async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        return (try? await center.requestAuthorization(
+            options: [.alert, .sound, .badge]
+        )) ?? false
+    }
+
+    static func isAuthorized() async -> Bool {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            return true
+        case .notDetermined, .denied:
+            return false
+        @unknown default:
+            return false
+        }
+    }
+
+    /// Rebuilds all pending Anitr notifications from the current list.
+    /// Does nothing when notifications are not authorized.
+    static func refresh(entries: [AnimeEntry]) async {
+        guard await isAuthorized() else { return }
+
+        let center = UNUserNotificationCenter.current()
+        let pending = await center.pendingNotificationRequests()
+        let staleIdentifiers = pending
+            .map(\.identifier)
+            .filter { $0.hasPrefix("anitr.") }
+        if !staleIdentifiers.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: staleIdentifiers)
+        }
+
+        let now = Date()
+        let calendar = Calendar.current
+        var scheduled: [(fireDate: Date, request: UNNotificationRequest)] = []
+
+        for entry in entries {
+            if let next = nextEpisodeRequest(for: entry, now: now, calendar: calendar) {
+                scheduled.append(next)
+            }
+            if let stale = staleRequest(for: entry, now: now, calendar: calendar) {
+                scheduled.append(stale)
+            }
+        }
+
+        // iOS keeps at most 64 pending requests per app; schedule the
+        // soonest ones first so the nearest alerts are never dropped.
+        scheduled.sort { $0.fireDate < $1.fireDate }
+        for item in scheduled.prefix(64) {
+            try? await center.add(item.request)
+        }
+    }
+
+    // MARK: - Requests
+
+    /// New-episode alert for a watching/planned entry whose next
+    /// episode has a future air date. A date-only value (local
+    /// midnight, as parsed from TMDB) fires at 9:00 local on that day;
+    /// a value that already carries a time fires at that time.
+    private static func nextEpisodeRequest(
+        for entry: AnimeEntry,
+        now: Date,
+        calendar: Calendar
+    ) -> (fireDate: Date, request: UNNotificationRequest)? {
+        guard entry.status == .watching || entry.status == .plan,
+              let airDate = entry.nextEpisodeAirDate else { return nil }
+
+        let time = calendar.dateComponents([.hour, .minute, .second], from: airDate)
+        let hasTime = (time.hour ?? 0) != 0 || (time.minute ?? 0) != 0 || (time.second ?? 0) != 0
+        let fireDate: Date
+        if hasTime {
+            fireDate = airDate
+        } else {
+            guard let morning = calendar.date(
+                bySettingHour: 9, minute: 0, second: 0, of: airDate
+            ) else { return nil }
+            fireDate = morning
+        }
+        guard fireDate > now else { return nil }
+
+        let content = UNMutableNotificationContent()
+        content.title = "حلقة جديدة من \(entry.title)"
+        if let number = entry.nextEpisodeNumber {
+            content.body = "الحلقة \(number) من «\(entry.title)» تُعرض اليوم."
+        } else {
+            content.body = "حلقة جديدة من «\(entry.title)» تُعرض اليوم."
+        }
+        content.sound = .default
+        content.userInfo = ["entryId": entry.id.uuidString]
+
+        return (fireDate, makeRequest(
+            identifier: "anitr.next.\(entry.id.uuidString)",
+            content: content,
+            fireDate: fireDate,
+            calendar: calendar
+        ))
+    }
+
+    /// "Forgot this anime?" nudge for a watching entry, 14 days after
+    /// its last activity at 19:00 local. If that moment already passed,
+    /// it fires tomorrow at 19:00 instead of immediately.
+    private static func staleRequest(
+        for entry: AnimeEntry,
+        now: Date,
+        calendar: Calendar
+    ) -> (fireDate: Date, request: UNNotificationRequest)? {
+        guard entry.status == .watching,
+              let lastActivity = entry.lastActivityDate,
+              let dueDay = calendar.date(byAdding: .day, value: 14, to: lastActivity),
+              var fireDate = calendar.date(
+                  bySettingHour: 19, minute: 0, second: 0, of: dueDay
+              ) else { return nil }
+
+        if fireDate <= now {
+            guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
+                  let tomorrowEvening = calendar.date(
+                      bySettingHour: 19, minute: 0, second: 0, of: tomorrow
+                  ) else { return nil }
+            fireDate = tomorrowEvening
+        }
+
+        let content = UNMutableNotificationContent()
+        content.title = "نسيت أنمي؟"
+        if let next = entry.nextEpisodeToWatch {
+            content.body = "مرّت فترة منذ آخر مشاهدة لـ«\(entry.title)». أكمل من الحلقة \(next)؟"
+        } else {
+            content.body = "مرّت فترة منذ آخر مشاهدة لـ«\(entry.title)». ترجع له؟"
+        }
+        content.sound = .default
+        content.userInfo = ["entryId": entry.id.uuidString]
+
+        return (fireDate, makeRequest(
+            identifier: "anitr.stale.\(entry.id.uuidString)",
+            content: content,
+            fireDate: fireDate,
+            calendar: calendar
+        ))
+    }
+
+    private static func makeRequest(
+        identifier: String,
+        content: UNMutableNotificationContent,
+        fireDate: Date,
+        calendar: Calendar
+    ) -> UNNotificationRequest {
+        let components = calendar.dateComponents(
+            [.year, .month, .day, .hour, .minute, .second],
+            from: fireDate
+        )
+        let trigger = UNCalendarNotificationTrigger(
+            dateMatching: components,
+            repeats: false
+        )
+        return UNNotificationRequest(
+            identifier: identifier,
+            content: content,
+            trigger: trigger
+        )
+    }
+}

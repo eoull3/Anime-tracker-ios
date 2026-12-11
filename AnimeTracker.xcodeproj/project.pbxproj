@@ -19,6 +19,11 @@
 		A100000000000000000000D1 /* EntryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000006D /* EntryDetailView.swift */; };
 		A100000000000000000000D2 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000006E /* SettingsView.swift */; };
 		A10000000000000000000008 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000007 /* Assets.xcassets */; };
+		A100000000000000000000D3 /* ExternalSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000006F /* ExternalSyncService.swift */; };
+		A100000000000000000000D4 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000070 /* NotificationService.swift */; };
+		A100000000000000000000D5 /* StatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000071 /* StatsView.swift */; };
+		A100000000000000000000D6 /* FriendsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000072 /* FriendsView.swift */; };
+		A100000000000000000000D7 /* MatchCorrectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000073 /* MatchCorrectionView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -35,6 +40,11 @@
 		A1000000000000000000006E /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A10000000000000000000007 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A10000000000000000000006 /* AnimeTracker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AnimeTracker.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1000000000000000000006F /* ExternalSyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalSyncService.swift; sourceTree = "<group>"; };
+		A10000000000000000000070 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		A10000000000000000000071 /* StatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsView.swift; sourceTree = "<group>"; };
+		A10000000000000000000072 /* FriendsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendsView.swift; sourceTree = "<group>"; };
+		A10000000000000000000073 /* MatchCorrectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MatchCorrectionView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -70,6 +80,11 @@
 				A1000000000000000000006C /* DiscoverView.swift */,
 				A1000000000000000000006D /* EntryDetailView.swift */,
 				A1000000000000000000006E /* SettingsView.swift */,
+				A1000000000000000000006F /* ExternalSyncService.swift */,
+				A10000000000000000000070 /* NotificationService.swift */,
+				A10000000000000000000071 /* StatsView.swift */,
+				A10000000000000000000072 /* FriendsView.swift */,
+				A10000000000000000000073 /* MatchCorrectionView.swift */,
 				A10000000000000000000007 /* Assets.xcassets */,
 			);
 			path = AnimeTracker;
@@ -163,6 +178,11 @@
 				A100000000000000000000D0 /* DiscoverView.swift in Sources */,
 				A100000000000000000000D1 /* EntryDetailView.swift in Sources */,
 				A100000000000000000000D2 /* SettingsView.swift in Sources */,
+				A100000000000000000000D7 /* MatchCorrectionView.swift in Sources */,
+				A100000000000000000000D6 /* FriendsView.swift in Sources */,
+				A100000000000000000000D5 /* StatsView.swift in Sources */,
+				A100000000000000000000D4 /* NotificationService.swift in Sources */,
+				A100000000000000000000D3 /* ExternalSyncService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -236,7 +256,7 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -249,7 +269,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ghazoul.animetracker;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -268,7 +288,7 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -281,7 +301,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ghazoul.animetracker;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

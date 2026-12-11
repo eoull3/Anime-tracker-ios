@@ -229,6 +229,19 @@ struct MyListView: View {
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
 
+            if isDefaultView && !store.staleEntries.isEmpty {
+                Section {
+                    ForEach(store.staleEntries) { entry in
+                        StaleCard(entry: entry)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    }
+                } header: {
+                    sectionHeader("توقفت عنها من فترة")
+                }
+            }
+
             if isDefaultView && !continueWatching.isEmpty {
                 Section {
                     ForEach(continueWatching) { entry in
@@ -410,6 +423,10 @@ private struct ContinueCard: View {
                         Text("الحلقة التالية: \(entry.watchedEpisodes + 1)")
                             .font(.subheadline.weight(.semibold))
                             .foregroundColor(.purple)
+                        Text(nextEpisodeStatus)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if entry.totalEpisodes > 0 {
@@ -444,6 +461,90 @@ private struct ContinueCard: View {
             .background(Color.secondary.opacity(0.12))
             .cornerRadius(18)
         }
+    }
+}
+
+extension ContinueCard {
+    /// Whether the next episode is out yet, from TMDB air dates when
+    /// known, otherwise from the episode count.
+    var nextEpisodeStatus: String {
+        let next = entry.watchedEpisodes + 1
+        if let airDate = entry.nextEpisodeAirDate {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "ar_SA")
+            formatter.dateStyle = .medium
+            if airDate > Date() {
+                return "لسى ما نزلت، تنزل \(formatter.string(from: airDate))."
+            }
+            return "نزلت \(formatter.string(from: airDate))، جاهزة للمشاهدة."
+        }
+        if entry.totalEpisodes > 0 {
+            return next <= entry.totalEpisodes
+                ? "الحلقة \(next) نازلة وجاهزة."
+                : "بانتظار حلقات جديدة."
+        }
+        return "آخر حلقة شاهدتها: \(entry.watchedEpisodes)."
+    }
+}
+
+// MARK: - Stale card
+
+private struct StaleCard: View {
+    @EnvironmentObject private var store: Store
+    let entry: AnimeEntry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                PosterView(entry: entry, width: 44, height: 64)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(entry.title)
+                        .font(.headline)
+                        .lineLimit(2)
+                    Text(staleText)
+                        .font(.caption)
+                        .foregroundColor(.orange)
+                }
+                Spacer()
+            }
+            HStack(spacing: 10) {
+                Button {
+                    store.moveToPaused(entry)
+                } label: {
+                    Label("انقلها لمتوقف", systemImage: "pause.circle.fill")
+                        .font(.footnote.bold())
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(Color.orange.opacity(0.85))
+                        .foregroundColor(.white)
+                        .cornerRadius(10)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.snoozeStaleReminder(entry)
+                } label: {
+                    Label("لسى أتابعها", systemImage: "play.circle.fill")
+                        .font(.footnote.bold())
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(Color.purple)
+                        .foregroundColor(.white)
+                        .cornerRadius(10)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(14)
+        .background(Color.orange.opacity(0.10))
+        .cornerRadius(18)
+    }
+
+    private var staleText: String {
+        if let days = entry.daysSinceLastWatched {
+            return "ما شاهدته من \(days) يوم، ووقفت عند الحلقة \(entry.watchedEpisodes)."
+        }
+        return "توقفت عن متابعته من فترة."
     }
 }
 

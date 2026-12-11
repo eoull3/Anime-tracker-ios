@@ -174,6 +174,26 @@ struct StremioService {
     /// Best estimate of watched episodes from a Stremio state:
     /// flaggedWatched, the watched bitfield, and the last video_id,
     /// taking the largest sensible value, capped by `total` when known.
+    ///
+    /// Smart 85% rule for the *current* episode (the one in `video_id`):
+    /// merely opening an episode must not count it as watched. The
+    /// current episode counts only when the item is flaggedWatched, the
+    /// watched bitfield already includes it, or playback reached at
+    /// least 85% (`timeOffset / duration >= 0.85`, when both are known
+    /// and positive). Concretely:
+    /// - The bitfield candidate is used as-is (Stremio only sets a bit
+    ///   for episodes it considers watched).
+    /// - The video_id candidate is the cumulative count up to and
+    ///   including the current episode, except when a playback ratio is
+    ///   available and below 85% — then only the episodes *before* the
+    ///   current one count (cumulative - 1).
+    /// - When no ratio is available (duration/timeOffset missing or
+    ///   zero), the video_id candidate counts as before, for
+    ///   compatibility with states that carry no playback position.
+    /// - flaggedWatched with a known total returns the total.
+    ///
+    /// This never lowers stored progress on its own: the caller takes
+    /// `max(existing, watchedCount(...))` when merging.
     static func watchedCount(state: StremioState?, totalEpisodes: Int, videos: [CinemetaVideo]) -> Int {
         guard let state else { return 0 }
         if state.flaggedWatched == true, totalEpisodes > 0 {
@@ -184,11 +204,11 @@ struct StremioService {
         if let bitCount = watchedBitCount(state.watched) {
             candidates.append(bitCount)
         }
-        if let videoCount = cumulativeCount(videoId: state.videoId, videos: videos) {
-            candidates.append(videoCount)
-        }
-        if state.flaggedWatched == true, let best = candidates.max() {
-            candidates.append(best)
+        if let cumulative = cumulativeCount(videoId: state.videoId, videos: videos) {
+            candidates.append(currentEpisodeCount(
+                cumulative: cumulative,
+                state: state
+            ))
         }
 
         var watched = candidates.max() ?? 0
@@ -196,6 +216,22 @@ struct StremioService {
             watched = min(watched, totalEpisodes)
         }
         return max(0, watched)
+    }
+
+    /// Applies the 85% rule to the cumulative count implied by the
+    /// current `video_id` (see `watchedCount`).
+    private static func currentEpisodeCount(cumulative: Int, state: StremioState) -> Int {
+        if state.flaggedWatched == true {
+            return cumulative
+        }
+        guard let duration = state.duration, duration > 0,
+              let timeOffset = state.timeOffset, timeOffset > 0 else {
+            // No usable playback ratio: keep the previous behaviour.
+            return cumulative
+        }
+        return timeOffset / duration >= 0.85
+            ? cumulative
+            : max(0, cumulative - 1)
     }
 
     /// Decodes the watched bitfield "{anchorVideoId}:{anchorLength}:{base64 zlib}"

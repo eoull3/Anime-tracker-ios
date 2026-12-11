@@ -52,6 +52,15 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     var notes: String
     var genres: [String]
     var lastWatched: Date?
+    // MARK: Anitr 2.0 fields (all optional for backward-compatible JSON)
+    var anilistId: Int?
+    var malId: Int?
+    var nextEpisodeNumber: Int?
+    var nextEpisodeAirDate: Date?
+    var lastEpisodeNumber: Int?
+    var lastEpisodeAirDate: Date?
+    var episodeRuntimeMinutes: Int?
+    var reminderSnoozedUntil: Date?
 
     init(
         id: UUID = UUID(),
@@ -69,7 +78,15 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         favorite: Bool = false,
         notes: String = "",
         genres: [String] = [],
-        lastWatched: Date? = nil
+        lastWatched: Date? = nil,
+        anilistId: Int? = nil,
+        malId: Int? = nil,
+        nextEpisodeNumber: Int? = nil,
+        nextEpisodeAirDate: Date? = nil,
+        lastEpisodeNumber: Int? = nil,
+        lastEpisodeAirDate: Date? = nil,
+        episodeRuntimeMinutes: Int? = nil,
+        reminderSnoozedUntil: Date? = nil
     ) {
         self.id = id
         self.tmdbId = tmdbId
@@ -87,6 +104,14 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         self.notes = notes
         self.genres = genres
         self.lastWatched = lastWatched
+        self.anilistId = anilistId
+        self.malId = malId
+        self.nextEpisodeNumber = nextEpisodeNumber
+        self.nextEpisodeAirDate = nextEpisodeAirDate
+        self.lastEpisodeNumber = lastEpisodeNumber
+        self.lastEpisodeAirDate = lastEpisodeAirDate
+        self.episodeRuntimeMinutes = episodeRuntimeMinutes
+        self.reminderSnoozedUntil = reminderSnoozedUntil
     }
 
     /// `posterPath` may be a TMDB path ("/abc.jpg") or a full URL
@@ -103,6 +128,110 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     var progressFraction: Double {
         guard totalEpisodes > 0 else { return 0 }
         return min(1, Double(watchedEpisodes) / Double(totalEpisodes))
+    }
+
+    /// True when marked completed, or every known episode is watched.
+    var isFinished: Bool {
+        status == .completed
+            || (totalEpisodes > 0 && watchedEpisodes >= totalEpisodes)
+    }
+
+    /// The next episode to watch (watched + 1), or nil once finished.
+    var nextEpisodeToWatch: Int? {
+        isFinished ? nil : watchedEpisodes + 1
+    }
+
+    /// Most recent activity: last watch or a snoozed stale reminder,
+    /// whichever is later.
+    var lastActivityDate: Date? {
+        switch (lastWatched, reminderSnoozedUntil) {
+        case let (watched?, snoozed?):
+            return max(watched, snoozed)
+        case let (watched?, nil):
+            return watched
+        case let (nil, snoozed?):
+            return snoozed
+        case (nil, nil):
+            return nil
+        }
+    }
+
+    /// Watching, with no activity for 14+ days. An entry that was
+    /// never watched (no `lastWatched`) is not stale.
+    var isStale: Bool {
+        guard status == .watching, lastWatched != nil,
+              let lastActivityDate else { return false }
+        return Date().timeIntervalSince(lastActivityDate) >= 14 * 24 * 60 * 60
+    }
+
+    /// Whole calendar days since the last watch, or nil if never watched.
+    var daysSinceLastWatched: Int? {
+        guard let lastWatched else { return nil }
+        let calendar = Calendar.current
+        let days = calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: lastWatched),
+            to: calendar.startOfDay(for: Date())
+        ).day ?? 0
+        return max(0, days)
+    }
+}
+
+// MARK: - Watch history
+
+/// Where a watched-episode record came from.
+enum WatchSource: String, Codable, CaseIterable {
+    case manual
+    case stremio
+    case sync
+    case imported
+
+    var label: String {
+        switch self {
+        case .manual: return "يدوي"
+        case .stremio: return "Stremio"
+        case .sync: return "مزامنة"
+        case .imported: return "مستورد"
+        }
+    }
+}
+
+/// One watched episode, for history and statistics.
+struct WatchEvent: Codable, Identifiable, Equatable {
+    var id: UUID
+    var entryId: UUID
+    var episode: Int
+    var date: Date
+    var source: WatchSource
+    var durationMinutes: Int?
+
+    init(
+        id: UUID = UUID(),
+        entryId: UUID,
+        episode: Int,
+        date: Date = Date(),
+        source: WatchSource = .manual,
+        durationMinutes: Int? = nil
+    ) {
+        self.id = id
+        self.entryId = entryId
+        self.episode = episode
+        self.date = date
+        self.source = source
+        self.durationMinutes = durationMinutes
+    }
+}
+
+/// A shareable export of the whole list.
+struct SharedListExport: Codable {
+    var version: Int
+    var exportedAt: Date
+    var entries: [AnimeEntry]
+
+    init(version: Int = 1, exportedAt: Date = Date(), entries: [AnimeEntry]) {
+        self.version = version
+        self.exportedAt = exportedAt
+        self.entries = entries
     }
 }
 
@@ -258,6 +387,9 @@ struct TMDBDetails: Decodable, Identifiable, Equatable {
     var numberOfSeasons: Int?
     var voteAverage: Double?
     var status: String?
+    var nextEpisodeToAir: TMDBEpisode?
+    var lastEpisodeToAir: TMDBEpisode?
+    var episodeRunTime: [Int]?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -272,11 +404,39 @@ struct TMDBDetails: Decodable, Identifiable, Equatable {
         case numberOfSeasons = "number_of_seasons"
         case voteAverage = "vote_average"
         case status
+        case nextEpisodeToAir = "next_episode_to_air"
+        case lastEpisodeToAir = "last_episode_to_air"
+        case episodeRunTime = "episode_run_time"
     }
 
     var displayTitle: String {
         if let name, !name.isEmpty { return name }
         return originalName ?? "بدون عنوان"
+    }
+}
+
+/// TMDB's `next_episode_to_air` / `last_episode_to_air` object.
+struct TMDBEpisode: Decodable, Equatable {
+    var episodeNumber: Int?
+    var seasonNumber: Int?
+    var airDate: String?
+    var name: String?
+
+    enum CodingKeys: String, CodingKey {
+        case episodeNumber = "episode_number"
+        case seasonNumber = "season_number"
+        case airDate = "air_date"
+        case name
+    }
+
+    /// `airDate` ("yyyy-MM-dd") as a local-midnight date.
+    var airDateValue: Date? {
+        guard let airDate, !airDate.isEmpty else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.date(from: airDate)
     }
 }
 

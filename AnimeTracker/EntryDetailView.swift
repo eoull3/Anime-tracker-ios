@@ -6,6 +6,7 @@ struct EntryDetailView: View {
 
     @State private var entry: AnimeEntry
     @State private var showingDeleteConfirmation = false
+    @State private var showingMatchCorrection = false
     @State private var didDelete = false
 
     init(entry: AnimeEntry) {
@@ -15,16 +16,30 @@ struct EntryDetailView: View {
     var body: some View {
         Form {
             headerSection
+            nextEpisodeSection
+            episodeGridSection
             trackingSection
             ratingSection
             if !entry.overview.isEmpty || !entry.genres.isEmpty {
                 aboutSection
             }
+            historySection
             notesSection
+            matchSection
             deleteSection
         }
         .navigationTitle(entry.title)
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: store.entries) { _ in
+            if let fresh = store.entry(id: entry.id), fresh != entry {
+                entry = fresh
+            }
+        }
+        .sheet(isPresented: $showingMatchCorrection) {
+            NavigationStack {
+                MatchCorrectionView(entry: entry)
+            }
+        }
         .onChange(of: entry) { newValue in
             guard !didDelete else { return }
             store.update(newValue)
@@ -204,6 +219,153 @@ struct EntryDetailView: View {
         }
     }
 
+    // MARK: - Next episode
+
+    private var nextEpisodeSection: some View {
+        Section("الحلقة الجاية") {
+            if entry.isFinished {
+                Label("أنهيت كل الحلقات 🎉", systemImage: "checkmark.seal.fill")
+                    .foregroundColor(.green)
+            } else {
+                HStack {
+                    Label("آخر حلقة شاهدتها", systemImage: "eye.fill")
+                    Spacer()
+                    Text(entry.watchedEpisodes > 0 ? "\(entry.watchedEpisodes)" : "لسى ما بدأت")
+                        .foregroundColor(.secondary)
+                }
+                HStack {
+                    Label("الحلقة التالية", systemImage: "play.circle.fill")
+                        .foregroundColor(.purple)
+                    Spacer()
+                    Text("\(entry.watchedEpisodes + 1)")
+                        .font(.headline)
+                }
+                Text(nextEpisodeStatusText)
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+
+    private var nextEpisodeStatusText: String {
+        let next = entry.watchedEpisodes + 1
+        if let airDate = entry.nextEpisodeAirDate {
+            let date = Self.dateFormatter.string(from: airDate)
+            return airDate > Date()
+                ? "لسى ما نزلت، موعد نزولها \(date)."
+                : "نزلت بتاريخ \(date) وجاهزة للمشاهدة."
+        }
+        if entry.totalEpisodes > 0 {
+            return next <= entry.totalEpisodes
+                ? "الحلقة \(next) نازلة وجاهزة للمشاهدة."
+                : "بانتظار نزول حلقات جديدة."
+        }
+        return "عدد الحلقات الكلي غير معروف للحين."
+    }
+
+    // MARK: - Episode grid
+
+    private var gridEpisodeCount: Int {
+        if entry.totalEpisodes > 0 { return entry.totalEpisodes }
+        return max(entry.watchedEpisodes + 12, 12)
+    }
+
+    private var episodeGridSection: some View {
+        Section {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 46), spacing: 8)], spacing: 8) {
+                ForEach(1...gridEpisodeCount, id: \.self) { episode in
+                    episodeCell(episode)
+                }
+            }
+            .padding(.vertical, 4)
+            Text("اضغط حلقة لتعيين تقدمك عندها، واضغط آخر حلقة مشاهدة مرة ثانية للتراجع خطوة.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        } header: {
+            Text("الحلقات")
+        }
+    }
+
+    private func episodeCell(_ episode: Int) -> some View {
+        let watched = episode <= entry.watchedEpisodes
+        let isNext = episode == entry.watchedEpisodes + 1 && !entry.isFinished
+        return Button {
+            if episode == entry.watchedEpisodes {
+                store.setProgress(entry, to: episode - 1)
+            } else {
+                store.setProgress(entry, to: episode)
+            }
+        } label: {
+            Text("\(episode)")
+                .font(.footnote.weight(isNext || watched ? .bold : .regular))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(
+                    watched ? Color.purple
+                        : (isNext ? Color.purple.opacity(0.35) : Color.secondary.opacity(0.14))
+                )
+                .foregroundColor(watched || isNext ? .white : .secondary)
+                .cornerRadius(10)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(isNext ? Color.purple : Color.clear, lineWidth: 1.5)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            watched ? "الحلقة \(episode) مشاهدة"
+                : (isNext ? "الحلقة \(episode) التالية" : "الحلقة \(episode) لم تشاهد بعد")
+        )
+    }
+
+    // MARK: - Watch history
+
+    private var historySection: some View {
+        Section("سجل المشاهدة") {
+            let events = store.events(for: entry)
+            if events.isEmpty {
+                Text("لا يوجد سجل حلقات بعد. أي حلقة تسجلها من الحين بتنحفظ هنا بتاريخها.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            } else {
+                ForEach(events.prefix(30)) { event in
+                    HStack {
+                        Label("الحلقة \(event.episode)", systemImage: "play.rectangle.fill")
+                            .foregroundColor(.purple)
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(Self.dateTimeFormatter.string(from: event.date))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Text(event.source.label)
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+                if events.count > 30 {
+                    Text("و\(events.count - 30) حدث أقدم في الإحصائيات.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+    }
+
+    // MARK: - Match correction
+
+    private var matchSection: some View {
+        Section {
+            Button {
+                showingMatchCorrection = true
+            } label: {
+                Label("تصحيح المطابقة", systemImage: "wand.and.stars")
+            }
+        } footer: {
+            Text("إذا كان هذا العمل مربوطًا بأنمي غلط، ابحث واختر العمل الصحيح. تقدمك وتقييمك وملاحظاتك وسجلّك تبقى كما هي.")
+        }
+    }
+
     private var posterPlaceholder: some View {
         ZStack {
             Color.purple.opacity(0.18)
@@ -211,6 +373,14 @@ struct EntryDetailView: View {
                 .foregroundColor(.purple)
         }
     }
+
+    private static let dateTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
 
     private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()

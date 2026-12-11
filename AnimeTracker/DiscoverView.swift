@@ -65,7 +65,7 @@ struct DiscoverView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
             Button {
-                selectedTab = 2
+                selectedTab = 4
             } label: {
                 Label("الذهاب إلى الإعدادات", systemImage: "gearshape.fill")
                     .font(.headline)
