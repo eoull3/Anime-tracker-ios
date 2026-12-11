@@ -2662,15 +2662,16 @@ final class Store: ObservableObject {
            !stremioId.lowercased().hasPrefix("temp"), !stremioId.isEmpty {
             return stremioId
         }
-        if hasTMDBKey, let tmdbId = entry.tmdbId,
-           let imdbId = try? await tmdbService.imdbId(
-               apiKey: tmdbApiKey, id: tmdbId, isMovie: entry.isMovie),
-           let imdbId {
-            if let index = entries.firstIndex(where: { $0.id == entry.id }) {
-                entries[index].imdbId = imdbId
-                saveEntries()
+        if hasTMDBKey, let tmdbId = entry.tmdbId {
+            let fetched: String? = try? await tmdbService.imdbId(
+                apiKey: tmdbApiKey, id: tmdbId, isMovie: entry.isMovie)
+            if let imdbId = fetched {
+                if let index = entries.firstIndex(where: { $0.id == entry.id }) {
+                    entries[index].imdbId = imdbId
+                    saveEntries()
+                }
+                return imdbId
             }
-            return imdbId
         }
         if let anilistId = entry.anilistId { return "anilist:\(anilistId)" }
         if let malId = entry.malId { return "mal:\(malId)" }
