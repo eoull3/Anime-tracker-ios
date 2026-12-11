@@ -269,9 +269,13 @@ struct HomeView: View {
                             trendingSection
                         }
                     } else {
-                        // Cleaned up: only «أكمل المشاهدة» + «رائج هالموسم».
+                        // «أكمل المشاهدة» + «مقترح لك» + «رائج هالموسم». الملخص الشهري في الملف الشخصي.
                         if store.isHomeSectionVisible("continue"), !continueEntries.isEmpty {
                             continueSection
+                        }
+                        if store.isHomeSectionVisible("recommendations"),
+                           !store.recommendations.isEmpty || store.recommendationsLoading {
+                            recommendationsSection
                         }
                         if store.isHomeSectionVisible("trending"), !trendingShows.isEmpty {
                             trendingSection
@@ -301,6 +305,7 @@ struct HomeView: View {
                 await discover.load(force: true)
             }
             .task {
+                await store.loadRecommendations()
                 await store.loadTrendingAnime()
                 await discover.load()
             }
