@@ -800,6 +800,11 @@ struct SettingsView: View {
     private var listsAndWrappedSection: some View {
         Section {
             NavigationLink {
+                StatsView()
+            } label: {
+                Label("إحصائياتي", systemImage: "chart.bar.fill")
+            }
+            NavigationLink {
                 CustomListsView()
             } label: {
                 Label("القوائم المخصصة والمشتركة", systemImage: "list.star")
@@ -810,7 +815,7 @@ struct SettingsView: View {
                 Label("بطاقة السنة — Nexep Wrapped", systemImage: "party.popper.fill")
             }
         } header: {
-            Text("قوائم وبطاقة السنة")
+            Text("إحصائيات وقوائم وبطاقة السنة")
         }
     }
 

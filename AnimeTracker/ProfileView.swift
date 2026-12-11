@@ -242,7 +242,6 @@ struct ProfileView: View {
                 myListSection
                 achievementsSection
                 favoritesSection
-                moreSection
             }
             .padding(.bottom, 28)
         }
@@ -645,28 +644,6 @@ struct ProfileView: View {
                 .foregroundColor(Color.accentColor)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // MARK: More (designed link list, replaces plain overflow)
-
-    private var moreSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("المزيد")
-                .font(.title3.bold())
-            VStack(spacing: 0) {
-                moreLink(title: "إحصائياتي", subtitle: "حلقات وساعات وسلسلة وإنجازات",
-                         icon: "chart.bar.fill", color: .purple) { StatsView() }
-                Divider().padding(.leading, 64)
-                moreLink(title: "بطاقة السنة", subtitle: "Wrapped سنوي قابل للمشاركة",
-                         icon: "party.popper.fill", color: .orange) { WrappedView() }
-                Divider().padding(.leading, 64)
-                moreLink(title: "قوائمي", subtitle: "قوائم مخصصة ومشاركتها",
-                         icon: "list.bullet.rectangle.fill", color: .teal) { CustomListsView() }
-            }
-            .background(Color.secondary.opacity(0.08))
-            .cornerRadius(18)
-        }
-        .padding(.horizontal, 16)
     }
 
     private func moreLink<Destination: View>(
