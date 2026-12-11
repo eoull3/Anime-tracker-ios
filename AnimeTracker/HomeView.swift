@@ -41,6 +41,12 @@ struct AnimePosterView: View {
 
 // MARK: - Home
 
+extension Notification.Name {
+    /// Posted when the Home tab is tapped again, to open the
+    /// «تخصيص الرئيسية» sheet.
+    static let customizeHome = Notification.Name("customizeHome")
+}
+
 /// Tracker-first home (redesigned in 3.1, inspired by general
 /// tracking apps without copying any): profile header with
 /// avatar/username plus notification and settings icons (RTL:
@@ -57,7 +63,7 @@ struct HomeView: View {
     var onOpenSchedule: () -> Void = {}
 
     @State private var correctionEntry: AnimeEntry?
-    @State private var showingProfile = false
+    @State private var showingCustomize = false
     @State private var showingUpcoming = false
     @State private var revealedShieldIds: Set<UUID> = []
     @StateObject private var discover = HomeDiscoverModel()
@@ -247,10 +253,13 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     profileHeader
-                    if !store.visibleEntries.isEmpty {
+                    if store.isHomeSectionVisible("stats"),
+                       !store.visibleEntries.isEmpty {
                         statsStrip
                     }
-                    syncStatusBar
+                    if !store.stremioConnected, !store.visibleEntries.isEmpty {
+                        connectStremioPrompt
+                    }
 
                     if let recovery = store.dataRecoveryMessage {
                         Label(recovery, systemImage: "externaldrive.badge.checkmark")
@@ -288,11 +297,30 @@ struct HomeView: View {
             }
             .navigationTitle("الرئيسية")
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showingProfile) {
+            .sheet(isPresented: $showingCustomize) {
                 NavigationStack {
-                    ProfileView()
+                    customizeSheet
                         .environmentObject(store)
                 }
+                .presentationDetents([.medium, .large])
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showingCustomize = true
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                    }
+                    .accessibilityLabel("تخصيص الرئيسية")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if store.stremioSyncing {
+                        ProgressView()
+                    }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .customizeHome)) { _ in
+                showingCustomize = true
             }
             .sheet(isPresented: $showingUpcoming) {
                 NavigationStack {
@@ -319,36 +347,10 @@ struct HomeView: View {
 
     // MARK: - Profile header (3.1)
 
-    /// RTL header: profile (avatar + username) at the leading
-    /// edge — the right in Arabic — then notification and
-    /// settings icons at the trailing edge.
+    /// Header with the notification and settings icons only
+    /// (the account card was removed; the profile has its own tab).
     private var profileHeader: some View {
         HStack(spacing: 12) {
-            Button {
-                showingProfile = true
-            } label: {
-                HStack(spacing: 12) {
-                    ProfileAvatarView(size: 56)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(store.profileDisplayName)
-                            .font(.title3.bold())
-                            .foregroundColor(.primary)
-                            .lineLimit(1)
-                        Text(store.googleSignedIn
-                             ? "مسجّل بـ Google • اضغط لملفك ومفضلتك"
-                             : store.appleSignedIn
-                             ? "مسجّل بـ Apple • اضغط لملفك ومفضلتك"
-                             : "ضيف • اضغط لملفك ومفضلتك")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("فتح الملف الشخصي")
-
             Spacer()
 
             Button {
@@ -636,71 +638,70 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Stremio status bar
+    // MARK: - Stremio link prompt
 
-    private var syncStatusBar: some View {
-        HStack(spacing: 12) {
-            Circle()
-                .fill(store.stremioConnected ? Color.green : Color.gray)
-                .frame(width: 12, height: 12)
-
-            VStack(alignment: .leading, spacing: 2) {
-                if store.stremioSyncing {
-                    Text("جارٍ المزامنة مع Stremio…")
-                        .font(.subheadline.weight(.semibold))
-                } else if store.stremioConnected {
-                    Text("Stremio متصل، التتبع التلقائي مفعّل")
-                        .font(.subheadline.weight(.semibold))
-                    Text(lastSyncText)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                } else {
-                    Text("Stremio غير متصل")
-                        .font(.subheadline.weight(.semibold))
-                    Text("اربطه عشان تنحسب مشاهداتك لحالها.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
+    /// Sync is automatic; this only shows when Stremio is not linked.
+    private var connectStremioPrompt: some View {
+        Button {
+            onOpenSettings()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "link")
+                    .foregroundColor(Color.accentColor)
+                Text("اربط Stremio عشان تنحسب مشاهداتك لحالها")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(.primary)
+                Spacer()
             }
-
-            Spacer()
-
-            if store.stremioConnected {
-                Button {
-                    Task { await store.syncStremio() }
-                } label: {
-                    if store.stremioSyncing {
-                        ProgressView()
-                    } else {
-                        Text("مزامنة الآن")
-                            .font(.footnote.bold())
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.accentColor)
-                .disabled(store.stremioSyncing)
-            } else {
-                Button {
-                    onOpenSettings()
-                } label: {
-                    Text("اربط Stremio")
-                        .font(.footnote.bold())
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.accentColor)
-            }
+            .padding(14)
+            .background(Color.accentColor.opacity(0.10))
+            .cornerRadius(16)
         }
-        .padding(14)
-        .background(Color.accentColor.opacity(0.10))
-        .cornerRadius(16)
+        .buttonStyle(.plain)
     }
 
-    private var lastSyncText: String {
-        let dates = [store.lastSyncDate, store.lastBackgroundRefreshDate].compactMap { $0 }
-        guard let latest = dates.max() else {
-            return "لسى ما صارت أول مزامنة."
+    // MARK: - Customize home
+
+    private struct SectionOption: Identifiable {
+        let id: String
+        let title: String
+        let icon: String
+    }
+
+    private static let sectionOptions: [SectionOption] = [
+        SectionOption(id: "stats", title: "الإحصائيات", icon: "chart.bar.fill"),
+        SectionOption(id: "continue", title: "أكمل المشاهدة", icon: "play.circle.fill"),
+        SectionOption(id: "recommendations", title: "مقترح لك", icon: "sparkles"),
+        SectionOption(id: "trending", title: "رائج هالموسم", icon: "flame.fill"),
+        SectionOption(id: "popular", title: "الأكثر شعبية", icon: "chart.line.uptrend.xyaxis"),
+        SectionOption(id: "fresh", title: "جديد", icon: "wand.and.stars"),
+        SectionOption(id: "top", title: "أفضل 10 على مدى التاريخ", icon: "trophy.fill")
+    ]
+
+    private var customizeSheet: some View {
+        List {
+            Section {
+                ForEach(Self.sectionOptions) { option in
+                    Toggle(isOn: Binding(
+                        get: { store.isHomeSectionVisible(option.id) },
+                        set: { store.setHomeSection(option.id, visible: $0) }
+                    )) {
+                        Label(option.title, systemImage: option.icon)
+                    }
+                }
+            } header: {
+                Text("اختر وش يظهر في الرئيسية")
+            } footer: {
+                Text("اختيارك ينحفظ تلقائيًا.")
+            }
         }
-        return "آخر مزامنة: \(Self.relativeFormatter.localizedString(for: latest, relativeTo: Date()))"
+        .navigationTitle("تخصيص الرئيسية")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("تم") { showingCustomize = false }
+            }
+        }
     }
 
     // MARK: - Empty state
@@ -1325,16 +1326,18 @@ struct HomeView: View {
 
     @ViewBuilder
     private var discoverSections: some View {
-        if !discover.popular.isEmpty {
+        if store.isHomeSectionVisible("popular"), !discover.popular.isEmpty {
             discoverRow("الأكثر شعبية", systemImage: "chart.line.uptrend.xyaxis", items: discover.popular)
         }
-        if !discover.fresh.isEmpty {
+        if store.isHomeSectionVisible("fresh"), !discover.fresh.isEmpty {
             discoverRow("جديد", systemImage: "sparkles", items: discover.fresh)
         }
-        if !discover.top.isEmpty {
+        if store.isHomeSectionVisible("top"), !discover.top.isEmpty {
             discoverRow("أفضل 10 على مدى التاريخ", systemImage: "trophy.fill", items: discover.top, ranked: true)
         }
-        if discover.loading && discover.popular.isEmpty {
+        if !anyDiscoverVisible {
+            EmptyView()
+        } else if discover.loading && discover.popular.isEmpty {
             HStack(spacing: 10) {
                 ProgressView()
                 Text("نجيب لك الأقسام…")
@@ -1349,6 +1352,10 @@ struct HomeView: View {
                     .font(.footnote.bold())
             }
         }
+    }
+
+    private var anyDiscoverVisible: Bool {
+        ["popular", "fresh", "top"].contains { store.isHomeSectionVisible($0) }
     }
 
     private func discoverRow(

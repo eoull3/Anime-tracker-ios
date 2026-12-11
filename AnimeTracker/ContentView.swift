@@ -17,8 +17,22 @@ struct ContentView: View {
         }
     }
 
+    /// Tapping «الرئيسية» while already on it opens the
+    /// «تخصيص الرئيسية» sheet (handled in HomeView).
+    private var tabSelection: Binding<Int> {
+        Binding(
+            get: { selectedTab },
+            set: { newValue in
+                if newValue == 0, selectedTab == 0 {
+                    NotificationCenter.default.post(name: .customizeHome, object: nil)
+                }
+                selectedTab = newValue
+            }
+        )
+    }
+
     var body: some View {
-        TabView(selection: $selectedTab) {
+        TabView(selection: tabSelection) {
             HomeView(onOpenSettings: { selectedTab = 4 },
                      onOpenSchedule: { selectedTab = 2 })
                 .tabItem {
