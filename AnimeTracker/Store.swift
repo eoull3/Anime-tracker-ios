@@ -121,6 +121,12 @@ final class Store: ObservableObject {
     /// Last imported friend list, restored on open.
     @Published private(set) var savedFriendList: SharedListExport?
 
+    /// Smart recommendations («مقترح لك», Anitr 2.5), cached 24h.
+    @Published private(set) var recommendations: [Recommendation] = []
+    @Published private(set) var recommendationsLoading: Bool = false
+    @Published var recommendationsMessage: String?
+    private var dismissedRecommendationIds: Set<String> = []
+
     /// Last time a background refresh ran (nil if never).
     @Published private(set) var lastBackgroundRefreshDate: Date?
 
@@ -154,10 +160,15 @@ final class Store: ObservableObject {
     private static let trackedEpisodeNotificationsEnabledKey = "trackedEpisodeNotificationsEnabled"
     private static let appearanceModeKey = "appearanceMode"
     private static let interfaceDirectionKey = "interfaceDirection"
+    private static let recommendationsCacheKey = "recommendationsCacheV1"
+    private static let recommendationsCacheDateKey = "recommendationsCacheDateV1"
+    private static let recommendationsFingerprintKey = "recommendationsFingerprintV1"
+    private static let dismissedRecommendationsKey = "dismissedRecommendationsV1"
 
     private let tmdbService = TMDBService()
     private let stremioService = StremioService()
     private let externalSyncService = ExternalSyncService()
+    private let externalImportService = ExternalImportService()
     private let oauthService = OAuthService()
 
     init() {
@@ -202,6 +213,14 @@ final class Store: ObservableObject {
         appearanceMode = UserDefaults.standard.string(forKey: Self.appearanceModeKey) ?? "system"
         interfaceDirection = UserDefaults.standard.string(forKey: Self.interfaceDirectionKey) ?? "rtl"
         savedFriendList = Self.loadFriendList()
+        dismissedRecommendationIds = Set(
+            UserDefaults.standard.stringArray(forKey: Self.dismissedRecommendationsKey) ?? []
+        )
+        if let data = UserDefaults.standard.data(forKey: Self.recommendationsCacheKey),
+           let cached = try? JSONDecoder().decode([Recommendation].self, from: data) {
+            recommendations = cached
+        }
+        pruneRecommendations()
         // Tracked-episode «تراجع» action (Anitr 2.4): register the
         // category/delegate and route undo taps back into the store.
         NotificationService.registerCategoriesAndDelegate()
@@ -1794,6 +1813,611 @@ final class Store: ObservableObject {
         }
         return message
     }
+
+    // MARK: - AniList / MyAnimeList import (Anitr 2.5)
+
+    /// Pulls the full AniList list and merges it in: new entries are
+    /// created, existing ones only gain progress/ids (never lose
+    /// anything, manual status and hidden flag are preserved).
+    func importAniList() async {
+        guard !anilistSyncing else { return }
+        guard let token = Keychain.load(account: Self.anilistTokenAccount) else {
+            anilistConnected = false
+            anilistMessage = "سجّل الدخول إلى AniList أولًا."
+            return
+        }
+        anilistSyncing = true
+        defer { anilistSyncing = false }
+        anilistMessage = "جارٍ استيراد قائمتك من AniList…"
+        let outcome = await externalImportService.fetchAniListList(token: token)
+        anilistMessage = applyImport(outcome, service: "AniList", useAniListIds: true)
+        await refreshNotifications()
+    }
+
+    /// Same as `importAniList`, from MyAnimeList.
+    func importMyAnimeList() async {
+        guard !malSyncing else { return }
+        guard let token = await freshMALToken() else { return }
+        malSyncing = true
+        defer { malSyncing = false }
+        malMessage = "جارٍ استيراد قائمتك من MyAnimeList…"
+        let outcome = await externalImportService.fetchMyAnimeListList(token: token)
+        malMessage = applyImport(outcome, service: "MyAnimeList", useAniListIds: false)
+        await refreshNotifications()
+    }
+
+    /// Groups imported per-season entries back into sequel chains
+    /// (AniList/MAL split seasons; Anitr keeps one absolute entry),
+    /// then merges each chain. Returns an Arabic report.
+    private func applyImport(
+        _ outcome: ExternalImportOutcome,
+        service: String,
+        useAniListIds: Bool
+    ) -> String {
+        guard !outcome.items.isEmpty else {
+            if outcome.failures.isEmpty {
+                return "ما لقينا أي أنمي في قائمتك على \(service) لاستيراده."
+            }
+            return "تعذّر الاستيراد من \(service): " + outcome.failures.joined(separator: "؛ ")
+        }
+        let groups = Self.groupImportedChains(outcome.items, useAniListIds: useAniListIds)
+        var created = 0
+        var updated = 0
+        var skipped = 0
+        for group in groups {
+            switch mergeImportedGroup(group) {
+            case .created: created += 1
+            case .updated: updated += 1
+            case .skipped: skipped += 1
+            }
+        }
+        sortEntries()
+        saveEntries()
+        pruneRecommendations()
+        var message = "استوردنا من \(service): \(created) أنمي جديد، وحدّثنا \(updated)، وتخطينا \(skipped) بدون تغيير."
+        if !outcome.failures.isEmpty {
+            message += "\nتنبيهات: " + outcome.failures.joined(separator: "؛ ")
+        }
+        return message
+    }
+
+    private enum ImportMergeResult { case created, updated, skipped }
+
+    /// Union-find over sequel/prequel links, then each chain is
+    /// ordered prequel-first so absolute offsets line up.
+    private static func groupImportedChains(
+        _ items: [ImportedAnime],
+        useAniListIds: Bool
+    ) -> [[ImportedAnime]] {
+        func externalId(_ item: ImportedAnime) -> Int? {
+            useAniListIds ? item.anilistId : item.malId
+        }
+        var indexByExternalId: [Int: Int] = [:]
+        for (index, item) in items.enumerated() {
+            if let id = externalId(item) { indexByExternalId[id] = index }
+        }
+        var parent = Array(items.indices)
+        func find(_ value: Int) -> Int {
+            var root = value
+            while parent[root] != root { root = parent[root] }
+            var current = value
+            while parent[current] != root {
+                let next = parent[current]
+                parent[current] = root
+                current = next
+            }
+            return root
+        }
+        func union(_ a: Int, _ b: Int) {
+            let ra = find(a)
+            let rb = find(b)
+            if ra != rb { parent[rb] = ra }
+        }
+        for (index, item) in items.enumerated() {
+            for linked in item.sequelExternalIds + item.prequelExternalIds {
+                if let other = indexByExternalId[linked] {
+                    union(index, other)
+                }
+            }
+        }
+        var grouped: [Int: [ImportedAnime]] = [:]
+        for (index, item) in items.enumerated() {
+            grouped[find(index), default: []].append(item)
+        }
+        return grouped.values.map { group in
+            orderImportedChain(group, useAniListIds: useAniListIds)
+        }
+    }
+
+    private static func orderImportedChain(
+        _ group: [ImportedAnime],
+        useAniListIds: Bool
+    ) -> [ImportedAnime] {
+        func externalId(_ item: ImportedAnime) -> Int? {
+            useAniListIds ? item.anilistId : item.malId
+        }
+        let groupIds = Set(group.compactMap(externalId))
+        var remaining = group
+        var ordered: [ImportedAnime] = []
+        var placedIds: Set<Int> = []
+        while !remaining.isEmpty {
+            // Next segment: its in-group prequels are all placed.
+            let nextIndex = remaining.firstIndex { item in
+                item.prequelExternalIds
+                    .filter { groupIds.contains($0) }
+                    .allSatisfy { placedIds.contains($0) }
+            } ?? remaining.indices.min { a, b in
+                (remaining[a].year ?? Int.max) < (remaining[b].year ?? Int.max)
+            } ?? 0
+            let next = remaining.remove(at: nextIndex)
+            ordered.append(next)
+            if let id = externalId(next) { placedIds.insert(id) }
+        }
+        return ordered
+    }
+
+    private func mergeImportedGroup(_ group: [ImportedAnime]) -> ImportMergeResult {
+        guard let first = group.first,
+              !first.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return .skipped }
+
+        // Absolute watched set + totals across the chain.
+        var watched: Set<Int> = []
+        var offset = 0
+        var knownTotal = 0
+        var allTotalsKnown = true
+        var mappings: [ExternalSeasonMapping] = []
+        for (segmentIndex, item) in group.enumerated() {
+            let segmentTotal = max(0, item.totalEpisodes)
+            let progress = segmentTotal > 0
+                ? min(max(0, item.progress), segmentTotal)
+                : max(0, item.progress)
+            if progress > 0 {
+                for episode in 1...progress {
+                    watched.insert(offset + episode)
+                }
+            }
+            mappings.append(ExternalSeasonMapping(
+                segmentIndex: segmentIndex,
+                anilistId: item.anilistId,
+                malId: item.malId,
+                episodeCount: segmentTotal > 0 ? segmentTotal : nil
+            ))
+            if segmentTotal > 0 {
+                knownTotal += segmentTotal
+                offset += segmentTotal
+            } else {
+                allTotalsKnown = false
+                offset += progress
+            }
+        }
+        let totalEpisodes = allTotalsKnown ? knownTotal : 0
+        let rated = group.map(\.rating).filter { $0 > 0 }
+        let combinedRating = rated.isEmpty
+            ? 0
+            : min(10, rated.reduce(0, +) / Double(rated.count))
+        let combinedStatus: WatchStatus = {
+            if group.allSatisfy({ $0.status == .completed }) { return .completed }
+            if group.contains(where: { $0.status == .watching }) { return .watching }
+            if group.contains(where: { $0.status == .paused }) { return .paused }
+            if group.allSatisfy({ $0.status == .dropped }) { return .dropped }
+            return watched.isEmpty ? .plan : .watching
+        }()
+        var genres: [String] = []
+        for genre in group.flatMap(\.genres) where !genres.contains(genre) {
+            genres.append(genre)
+        }
+
+        guard let index = index(matchingImportedGroup: group) else {
+            var entry = AnimeEntry(
+                title: first.title,
+                originalTitle: first.originalTitle,
+                posterPath: first.posterURLString,
+                overview: group.first(where: { !$0.overview.isEmpty })?.overview ?? "",
+                totalEpisodes: totalEpisodes,
+                status: combinedStatus,
+                rating: combinedRating,
+                genres: genres,
+                anilistId: first.anilistId,
+                malId: first.malId,
+                mediaKind: group.count == 1 ? first.mediaKind : "series",
+                firstAirYear: first.year,
+                englishTitle: first.englishTitle
+            )
+            entry.externalSeasonMappings = mappings
+            entry.setWatchedSet(watched)
+            entries.append(entry)
+            // Imported progress is historical: it must not inflate
+            // this week's stats or the streak.
+            recordEvents(
+                entryId: entry.id,
+                episodes: watched,
+                date: Date(),
+                source: .imported,
+                durationMinutes: nil,
+                isHistorical: true
+            )
+            return .created
+        }
+
+        let existing = entries[index]
+        var merged = existing
+        // Identity metadata: fill gaps only; a hand-corrected match
+        // keeps its title/poster/overview untouched.
+        if merged.anilistId == nil { merged.anilistId = first.anilistId }
+        if merged.malId == nil { merged.malId = first.malId }
+        if existing.matchManuallyCorrected != true {
+            if merged.posterPath == nil { merged.posterPath = first.posterURLString }
+            if merged.overview.isEmpty {
+                merged.overview = group.first(where: { !$0.overview.isEmpty })?.overview ?? ""
+            }
+            if merged.genres.isEmpty { merged.genres = genres }
+            if merged.englishTitle == nil { merged.englishTitle = first.englishTitle }
+            if merged.firstAirYear == nil { merged.firstAirYear = first.year }
+            if merged.mediaKind == nil {
+                merged.mediaKind = group.count == 1 ? first.mediaKind : "series"
+            }
+        }
+        merged.totalEpisodes = max(existing.totalEpisodes, totalEpisodes)
+        if merged.rating == 0 { merged.rating = combinedRating }
+        // Merge season mappings by segment, filling missing ids.
+        var mergedMappings = existing.externalSeasonMappings ?? []
+        for mapping in mappings {
+            if let existingIndex = mergedMappings.firstIndex(where: {
+                $0.segmentIndex == mapping.segmentIndex
+            }) {
+                if mergedMappings[existingIndex].anilistId == nil {
+                    mergedMappings[existingIndex].anilistId = mapping.anilistId
+                }
+                if mergedMappings[existingIndex].malId == nil {
+                    mergedMappings[existingIndex].malId = mapping.malId
+                }
+                if mergedMappings[existingIndex].episodeCount == nil {
+                    mergedMappings[existingIndex].episodeCount = mapping.episodeCount
+                }
+            } else {
+                mergedMappings.append(mapping)
+            }
+        }
+        mergedMappings.sort { $0.segmentIndex < $1.segmentIndex }
+        merged.externalSeasonMappings = mergedMappings
+
+        let oldSet = existing.watchedSet
+        let newSet = oldSet.union(watched)
+        merged.setWatchedSet(newSet)
+
+        // Status: a manual status (متروك/متوقف/…) always wins,
+        // except genuine completion. Otherwise take the more
+        // advanced of local/imported; import never downgrades.
+        if existing.statusManuallySet == true {
+            merged.status = existing.status
+            if merged.totalEpisodes > 0,
+               (1...merged.totalEpisodes).allSatisfy({ merged.watchedSet.contains($0) }) {
+                merged.status = .completed
+            }
+        } else {
+            merged.status = Self.moreAdvancedStatus(existing.status, combinedStatus)
+            if merged.status == .plan, !merged.watchedSet.isEmpty {
+                merged.status = .watching
+            }
+        }
+        // hiddenFromTracking is preserved as-is on `merged`.
+
+        guard merged != existing else { return .skipped }
+        entries[index] = merged
+        recordEvents(
+            entryId: merged.id,
+            episodes: newSet.subtracting(oldSet),
+            date: Date(),
+            source: .imported,
+            durationMinutes: merged.episodeRuntimeMinutes,
+            isHistorical: true
+        )
+        return .updated
+    }
+
+    private static func moreAdvancedStatus(
+        _ a: WatchStatus,
+        _ b: WatchStatus
+    ) -> WatchStatus {
+        func rank(_ status: WatchStatus) -> Int {
+            switch status {
+            case .completed: return 4
+            case .watching: return 3
+            case .paused: return 2
+            case .plan: return 1
+            case .dropped: return 0
+            }
+        }
+        return rank(a) >= rank(b) ? a : b
+    }
+
+    /// Match an imported chain to a local entry: any segment id
+    /// (entry id or cached season mapping) first, then exact
+    /// normalized title/original/English title.
+    private func index(matchingImportedGroup group: [ImportedAnime]) -> Int? {
+        let anilistIds = Set(group.compactMap(\.anilistId))
+        let malIds = Set(group.compactMap(\.malId))
+        if let index = entries.firstIndex(where: { entry in
+            if let id = entry.anilistId, anilistIds.contains(id) { return true }
+            if let id = entry.malId, malIds.contains(id) { return true }
+            for mapping in entry.externalSeasonMappings ?? [] {
+                if let id = mapping.anilistId, anilistIds.contains(id) { return true }
+                if let id = mapping.malId, malIds.contains(id) { return true }
+            }
+            return false
+        }) {
+            return index
+        }
+        let importedTitles = Set(group.flatMap { item in
+            [item.title, item.originalTitle, item.englishTitle ?? ""]
+                .map(Self.normalizedTitle)
+                .filter { !$0.isEmpty }
+        })
+        guard !importedTitles.isEmpty else { return nil }
+        return entries.firstIndex { entry in
+            [entry.title, entry.originalTitle, entry.englishTitle ?? ""]
+                .map(Self.normalizedTitle)
+                .contains { importedTitles.contains($0) }
+        }
+    }
+
+    private static func normalizedTitle(_ title: String) -> String {
+        title.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    // MARK: - Smart recommendations (Anitr 2.5)
+
+    /// Loads «مقترح لك»: TMDB recommendations seeded by the user's
+    /// highest-rated anime (AniList recommendations when there is
+    /// no TMDB key but AniList is linked). Cached for 24 hours;
+    /// `force` bypasses the cache. Excludes everything already in
+    /// the list (including hidden/dropped) and «مو مهتم» titles.
+    func loadRecommendations(force: Bool = false) async {
+        guard !recommendationsLoading else { return }
+        let seeds = recommendationSeeds()
+        let fingerprint = seeds
+            .map { "\($0.id.uuidString):\($0.rating)" }
+            .joined(separator: ",")
+        if !force,
+           UserDefaults.standard.string(forKey: Self.recommendationsFingerprintKey) == fingerprint {
+            let cachedAt = UserDefaults.standard.double(forKey: Self.recommendationsCacheDateKey)
+            if cachedAt > 0, Date().timeIntervalSince1970 - cachedAt < 24 * 60 * 60 {
+                pruneRecommendations()
+                return
+            }
+        }
+        guard hasTMDBKey || anilistConnected else {
+            recommendations = []
+            recommendationsMessage = "عشان نقترح لك أنميات على ذوقك، أضف مفتاح TMDB أو اربط AniList من الإعدادات."
+            return
+        }
+        guard !seeds.isEmpty else {
+            recommendations = []
+            recommendationsMessage = "قيّم كم أنمي عجبك (٧ وفوق) أو علّمه كمفضلة، وبنقترح لك أعمال تشبه ذوقك."
+            return
+        }
+        recommendationsLoading = true
+        defer { recommendationsLoading = false }
+
+        let genreAffinity = favoriteGenreAffinity()
+        var collected: [String: Recommendation] = [:]
+
+        if hasTMDBKey {
+            for seed in seeds {
+                guard let tmdbId = seed.tmdbId, seed.mediaKind != "movie" else { continue }
+                guard let shows = try? await tmdbService.recommendations(
+                    apiKey: tmdbApiKey, id: tmdbId
+                ) else { continue }
+                for show in shows {
+                    let key = "tmdb:\(show.id)"
+                    let showGenres = TMDBService.genreNames(for: show.genreIds)
+                    let affinity = showGenres.reduce(0.0) { $0 + (genreAffinity[$1] ?? 0) }
+                    let score = seed.rating + (show.voteAverage ?? 0) / 2 + affinity
+                    var reason = seed.rating >= 7
+                        ? "لأنك قيّمت «\(seed.title)» \(Self.ratingText(seed.rating))/10"
+                        : "لأنه يشبه «\(seed.title)» من قائمتك"
+                    if let topGenre = showGenres.max(by: {
+                        (genreAffinity[$0] ?? 0) < (genreAffinity[$1] ?? 0)
+                    }), (genreAffinity[topGenre] ?? 0) >= 2 {
+                        reason += " ويشبه ذوقك في \(topGenre)"
+                    }
+                    let candidate = Recommendation(
+                        id: key,
+                        tmdbId: show.id,
+                        anilistId: nil,
+                        malId: nil,
+                        title: show.displayTitle,
+                        originalTitle: show.originalName ?? "",
+                        englishTitle: nil,
+                        posterPath: show.posterPath,
+                        overview: show.overview ?? "",
+                        genres: showGenres,
+                        year: show.year.flatMap(Int.init),
+                        voteAverage: show.voteAverage,
+                        totalEpisodes: 0,
+                        mediaKind: "series",
+                        reason: reason,
+                        score: score
+                    )
+                    if let existing = collected[key] {
+                        if candidate.score > existing.score {
+                            collected[key] = candidate
+                        }
+                    } else {
+                        collected[key] = candidate
+                    }
+                }
+            }
+        }
+
+        if collected.isEmpty, anilistConnected,
+           let token = Keychain.load(account: Self.anilistTokenAccount) {
+            let seedIds = seeds.compactMap(\.anilistId)
+            if !seedIds.isEmpty {
+                let items = await externalImportService.fetchAniListRecommendations(
+                    token: token, seedAniListIds: seedIds
+                )
+                let seedTitle = seeds.first?.title ?? "قائمتك"
+                for item in items {
+                    guard let anilistId = item.anilistId else { continue }
+                    let key = "anilist:\(anilistId)"
+                    let affinity = item.genres.reduce(0.0) { $0 + (genreAffinity[$1] ?? 0) }
+                    collected[key] = Recommendation(
+                        id: key,
+                        tmdbId: nil,
+                        anilistId: anilistId,
+                        malId: item.malId,
+                        title: item.title,
+                        originalTitle: item.originalTitle,
+                        englishTitle: item.englishTitle,
+                        posterPath: item.posterURLString,
+                        overview: item.overview,
+                        genres: item.genres,
+                        year: item.year,
+                        voteAverage: nil,
+                        totalEpisodes: item.totalEpisodes,
+                        mediaKind: item.mediaKind,
+                        reason: "مقترح من AniList بناءً على «\(seedTitle)» وذوقك",
+                        score: 8 + affinity
+                    )
+                }
+            }
+        }
+
+        recommendations = Array(collected.values)
+            .filter { isRecommendable($0) }
+            .sorted { $0.score > $1.score }
+            .prefix(12)
+            .map { $0 }
+        recommendationsMessage = recommendations.isEmpty
+            ? "ما لقينا اقتراحات جديدة الحين. قيّم أنميات أكثر أو حدّث بعدين."
+            : nil
+        if let data = try? JSONEncoder().encode(recommendations) {
+            UserDefaults.standard.set(data, forKey: Self.recommendationsCacheKey)
+            UserDefaults.standard.set(
+                Date().timeIntervalSince1970, forKey: Self.recommendationsCacheDateKey
+            )
+            UserDefaults.standard.set(fingerprint, forKey: Self.recommendationsFingerprintKey)
+        }
+    }
+
+    private func recommendationSeeds() -> [AnimeEntry] {
+        let visible = visibleEntries.filter { $0.status != .dropped }
+        let highlyRated = visible
+            .filter { $0.rating >= 7 && ($0.tmdbId != nil || $0.anilistId != nil) }
+            .sorted { $0.rating > $1.rating }
+        if !highlyRated.isEmpty {
+            return Array(highlyRated.prefix(5))
+        }
+        let favorites = visible
+            .filter { $0.favorite && ($0.tmdbId != nil || $0.anilistId != nil) }
+        if !favorites.isEmpty {
+            return Array(favorites.prefix(5))
+        }
+        return Array(visible
+            .filter { $0.tmdbId != nil || $0.anilistId != nil }
+            .sorted {
+                ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast)
+            }
+            .prefix(3))
+    }
+
+    /// Genre weights from highly rated / favorite entries.
+    private func favoriteGenreAffinity() -> [String: Double] {
+        var affinity: [String: Double] = [:]
+        for entry in visibleEntries where entry.status != .dropped {
+            let weight: Double
+            if entry.rating >= 7 {
+                weight = entry.rating - 6
+            } else if entry.favorite {
+                weight = 1
+            } else {
+                continue
+            }
+            for genre in entry.genres {
+                affinity[genre, default: 0] += weight
+            }
+        }
+        return affinity
+    }
+
+    private func isRecommendable(_ recommendation: Recommendation) -> Bool {
+        if dismissedRecommendationIds.contains(recommendation.id) { return false }
+        // Anything already in the list — hidden and dropped
+        // included — is never suggested again.
+        if let tmdbId = recommendation.tmdbId,
+           entries.contains(where: { $0.tmdbId == tmdbId }) {
+            return false
+        }
+        if let anilistId = recommendation.anilistId,
+           entries.contains(where: { entry in
+               entry.anilistId == anilistId
+                   || (entry.externalSeasonMappings ?? []).contains {
+                       $0.anilistId == anilistId
+                   }
+           }) {
+            return false
+        }
+        if let malId = recommendation.malId,
+           entries.contains(where: { $0.malId == malId }) {
+            return false
+        }
+        let title = Self.normalizedTitle(recommendation.title)
+        if !title.isEmpty,
+           entries.contains(where: {
+               Self.normalizedTitle($0.title) == title
+                   || Self.normalizedTitle($0.originalTitle) == title
+           }) {
+            return false
+        }
+        return true
+    }
+
+    private func pruneRecommendations() {
+        recommendations = recommendations.filter { isRecommendable($0) }
+    }
+
+    /// Adds a recommendation to «مخطط» and removes it from the row.
+    func addRecommendationToPlan(_ recommendation: Recommendation) {
+        let entry = AnimeEntry(
+            tmdbId: recommendation.tmdbId,
+            title: recommendation.title,
+            originalTitle: recommendation.originalTitle,
+            posterPath: recommendation.posterPath,
+            overview: recommendation.overview,
+            totalEpisodes: recommendation.totalEpisodes,
+            status: .plan,
+            genres: recommendation.genres,
+            anilistId: recommendation.anilistId,
+            malId: recommendation.malId,
+            mediaKind: recommendation.mediaKind,
+            firstAirYear: recommendation.year,
+            englishTitle: recommendation.englishTitle
+        )
+        addOrUpdate(entry)
+        recommendations.removeAll { $0.id == recommendation.id }
+    }
+
+    /// «مو مهتم»: remembers the dismissal across launches.
+    func dismissRecommendation(_ recommendation: Recommendation) {
+        dismissedRecommendationIds.insert(recommendation.id)
+        UserDefaults.standard.set(
+            Array(dismissedRecommendationIds),
+            forKey: Self.dismissedRecommendationsKey
+        )
+        recommendations.removeAll { $0.id == recommendation.id }
+    }
+
+    private static func ratingText(_ rating: Double) -> String {
+        rating.truncatingRemainder(dividingBy: 1) == 0
+            ? String(Int(rating))
+            : String(format: "%.1f", rating)
+    }
+
 
     // MARK: - Background refresh
 

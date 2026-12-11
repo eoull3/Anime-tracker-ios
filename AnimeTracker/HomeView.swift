@@ -143,6 +143,7 @@ struct HomeView: View {
                     } else {
                         recentSection
                         upcomingSection
+                        recommendationsSection
                         if !staleEntries.isEmpty {
                             staleSection
                         }
@@ -153,6 +154,9 @@ struct HomeView: View {
             .navigationTitle("الرئيسية")
             .refreshable {
                 await store.syncStremio()
+            }
+            .task {
+                await store.loadRecommendations()
             }
             .sheet(item: $correctionEntry) { entry in
                 NavigationStack {
@@ -331,6 +335,7 @@ struct HomeView: View {
                     .foregroundColor(.secondary)
             } else {
                 ForEach(upcomingItems.prefix(10)) { item in
+                    VStack(alignment: .leading, spacing: 8) {
                     NavigationLink {
                         EntryDetailView(entry: item.entry)
                     } label: {
@@ -364,6 +369,8 @@ struct HomeView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    StremioPlayButton(entry: item.entry, compact: true)
+                    }
                 }
             }
         }
@@ -390,6 +397,139 @@ struct HomeView: View {
             return "بعد يومين"
         default:
             return "بعد \(days) أيام"
+        }
+    }
+
+
+    // MARK: - Smart recommendations («مقترح لك»)
+
+    private var recommendationsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                sectionHeader("مقترح لك", systemImage: "sparkles")
+                Spacer()
+                Button {
+                    Task { await store.loadRecommendations(force: true) }
+                } label: {
+                    if store.recommendationsLoading {
+                        ProgressView()
+                    } else {
+                        Label("حدّث", systemImage: "arrow.clockwise")
+                            .font(.footnote.bold())
+                    }
+                }
+                .disabled(store.recommendationsLoading)
+            }
+
+            if store.recommendations.isEmpty {
+                if store.recommendationsLoading {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("ندور لك اقتراحات على ذوقك…")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                    }
+                } else {
+                    Text(store.recommendationsMessage
+                        ?? "قيّم أنميات عجبتك وبنقترح لك أعمال تشبه ذوقك.")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !store.hasTMDBKey && !store.anilistConnected {
+                        Button {
+                            onOpenSettings()
+                        } label: {
+                            Label("الذهاب إلى الإعدادات", systemImage: "gearshape.fill")
+                                .font(.footnote.bold())
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.purple)
+                    }
+                }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(store.recommendations) { recommendation in
+                            recommendationCard(recommendation)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+    }
+
+    private func recommendationCard(_ recommendation: Recommendation) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            AsyncImage(url: recommendation.posterURL) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFill()
+                case .failure:
+                    recommendationPlaceholder
+                case .empty:
+                    ZStack {
+                        recommendationPlaceholder
+                        ProgressView()
+                    }
+                @unknown default:
+                    recommendationPlaceholder
+                }
+            }
+            .frame(width: 150, height: 210)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+
+            Text(recommendation.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            Text(recommendation.reason)
+                .font(.caption)
+                .foregroundColor(.purple)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            if !recommendation.genres.isEmpty {
+                Text(recommendation.genres.prefix(3).joined(separator: " • "))
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            Button {
+                store.addRecommendationToPlan(recommendation)
+            } label: {
+                Label("أضف للمخطط", systemImage: "plus.circle.fill")
+                    .font(.footnote.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(Color.purple)
+                    .foregroundColor(.white)
+                    .cornerRadius(10)
+            }
+            .buttonStyle(.plain)
+            Button {
+                store.dismissRecommendation(recommendation)
+            } label: {
+                Text("مو مهتم")
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .foregroundColor(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(width: 150, alignment: .leading)
+        .padding(10)
+        .background(Color.secondary.opacity(0.10))
+        .cornerRadius(16)
+    }
+
+    private var recommendationPlaceholder: some View {
+        ZStack {
+            Color.purple.opacity(0.18)
+            Image(systemName: "sparkles")
+                .foregroundColor(.purple)
         }
     }
 

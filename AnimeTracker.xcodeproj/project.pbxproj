@@ -29,6 +29,8 @@
 		A100000000000000000000DA /* MetadataCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000077 /* MetadataCache.swift */; };
 		A100000000000000000000DB /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000078 /* HomeView.swift */; };
 		A100000000000000000000DC /* ScheduleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000079 /* ScheduleView.swift */; };
+		A100000000000000000000DD /* StremioPlayButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007A /* StremioPlayButton.swift */; };
+		A100000000000000000000DE /* ExternalImportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007B /* ExternalImportService.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -56,6 +58,8 @@
 		A10000000000000000000077 /* MetadataCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataCache.swift; sourceTree = "<group>"; };
 		A10000000000000000000078 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		A10000000000000000000079 /* ScheduleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduleView.swift; sourceTree = "<group>"; };
+		A1000000000000000000007A /* StremioPlayButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StremioPlayButton.swift; sourceTree = "<group>"; };
+		A1000000000000000000007B /* ExternalImportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalImportService.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -101,6 +105,8 @@
 				A10000000000000000000077 /* MetadataCache.swift */,
 				A10000000000000000000078 /* HomeView.swift */,
 				A10000000000000000000079 /* ScheduleView.swift */,
+				A1000000000000000000007A /* StremioPlayButton.swift */,
+				A1000000000000000000007B /* ExternalImportService.swift */,
 				A10000000000000000000075 /* Info.plist */,
 				A10000000000000000000007 /* Assets.xcassets */,
 			);
@@ -205,6 +211,8 @@
 				A100000000000000000000DA /* MetadataCache.swift in Sources */,
 				A100000000000000000000DB /* HomeView.swift in Sources */,
 				A100000000000000000000DC /* ScheduleView.swift in Sources */,
+				A100000000000000000000DD /* StremioPlayButton.swift in Sources */,
+				A100000000000000000000DE /* ExternalImportService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -278,7 +286,7 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -292,7 +300,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 2.4;
+				MARKETING_VERSION = 2.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ghazoul.animetracker;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -311,7 +319,7 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -325,7 +333,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 2.4;
+				MARKETING_VERSION = 2.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ghazoul.animetracker;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

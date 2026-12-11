@@ -233,6 +233,38 @@ struct TMDBService {
         return details
     }
 
+
+    /// TMDB recommendations for one TV show, falling back to
+    /// similar shows when recommendations are empty. Only Japanese
+    /// animation is kept. Cached for 3 days.
+    func recommendations(apiKey: String, id: Int) async throws -> [TMDBShow] {
+        let cacheKey = "tmdb:recommendations:\(id)"
+        if let cached = await MetadataCache.shared.data(forKey: cacheKey),
+           let decoded = try? JSONDecoder().decode([TMDBShow].self, from: cached) {
+            return decoded
+        }
+        var results: [TMDBShow] = []
+        for endpoint in ["recommendations", "similar"] {
+            let response: TMDBListResponse = try await fetch(
+                path: "/3/tv/\(id)/\(endpoint)",
+                apiKey: apiKey,
+                queryItems: [
+                    URLQueryItem(name: "language", value: "ar-SA"),
+                    URLQueryItem(name: "page", value: "1")
+                ]
+            )
+            results = response.results.filter { show in
+                (show.genreIds ?? []).contains(16)
+                    && (show.originalLanguage == nil || show.originalLanguage == "ja")
+            }
+            if !results.isEmpty { break }
+        }
+        if let encoded = try? JSONEncoder().encode(results) {
+            await MetadataCache.shared.store(encoded, forKey: cacheKey, ttl: 3 * 24 * 60 * 60)
+        }
+        return results
+    }
+
     // MARK: - Networking
 
     private func fetch<T: Decodable>(path: String, apiKey: String, queryItems: [URLQueryItem]) async throws -> T {

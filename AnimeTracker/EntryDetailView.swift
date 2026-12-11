@@ -287,6 +287,7 @@ struct EntryDetailView: View {
             if entry.isFinished {
                 Label("أنهيت كل الحلقات 🎉", systemImage: "checkmark.seal.fill")
                     .foregroundColor(.green)
+                StremioPlayButton(entry: entry)
             } else {
                 HStack {
                     Label("آخر حلقة شاهدتها", systemImage: "eye.fill")
@@ -304,6 +305,7 @@ struct EntryDetailView: View {
                 Text(nextEpisodeStatusText)
                     .font(.subheadline)
                     .foregroundColor(.secondary)
+                StremioPlayButton(entry: entry)
                 if let reason = store.incrementBlockReason(for: entry) {
                     Label(reason, systemImage: "checkmark.circle")
                         .font(.footnote)

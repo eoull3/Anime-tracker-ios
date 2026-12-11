@@ -604,6 +604,41 @@ struct WidgetNextEpisodeSummary: Codable, Equatable {
     var updatedAt: Date
 }
 
+
+/// One smart recommendation (Anitr 2.5), from TMDB recommendations
+/// for a highly rated entry or AniList recommendations. Cached as
+/// JSON in UserDefaults; `id` is "tmdb:<id>" or "anilist:<id>" so
+/// «مو مهتم» dismissals survive relaunches.
+struct Recommendation: Codable, Identifiable, Equatable {
+    var id: String
+    var tmdbId: Int?
+    var anilistId: Int?
+    var malId: Int?
+    var title: String
+    var originalTitle: String
+    var englishTitle: String?
+    /// TMDB poster path ("/abc.jpg") or a full URL (AniList).
+    var posterPath: String?
+    var overview: String
+    var genres: [String]
+    var year: Int?
+    var voteAverage: Double?
+    var totalEpisodes: Int
+    var mediaKind: String?
+    /// Arabic explanation, e.g. «لأنك قيّمت X عاليًا».
+    var reason: String
+    var score: Double
+
+    var posterURL: URL? {
+        guard let posterPath, !posterPath.isEmpty else { return nil }
+        if posterPath.hasPrefix("http://") || posterPath.hasPrefix("https://") {
+            return URL(string: posterPath)
+        }
+        let path = posterPath.hasPrefix("/") ? posterPath : "/" + posterPath
+        return URL(string: "https://image.tmdb.org/t/p/w500" + path)
+    }
+}
+
 // MARK: - Date parsing (Stremio / Cinemeta send ISO8601 strings)
 
 enum ISO8601DateParser {

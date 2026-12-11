@@ -462,6 +462,9 @@ private struct ContinueCard: View {
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
+                    if !isFinished {
+                        StremioPlayButton(entry: entry)
+                    }
                     Button {
                         store.incrementEpisode(entry)
                     } label: {

@@ -16,6 +16,8 @@ struct SettingsView: View {
 
     @State private var anilistTokenInput = ""
     @State private var malTokenInput = ""
+    @State private var showingAniListImportConfirmation = false
+    @State private var showingMALImportConfirmation = false
 
     @State private var advancedExpanded = false
 
@@ -300,6 +302,29 @@ struct SettingsView: View {
                 .tint(.purple)
                 .disabled(store.anilistSyncing)
 
+                Button {
+                    showingAniListImportConfirmation = true
+                } label: {
+                    Label("استيراد من AniList", systemImage: "square.and.arrow.down")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.bordered)
+                .tint(.purple)
+                .disabled(store.anilistSyncing)
+                .confirmationDialog(
+                    "استيراد قائمتك من AniList؟",
+                    isPresented: $showingAniListImportConfirmation,
+                    titleVisibility: .visible
+                ) {
+                    Button("استيراد ودمج") {
+                        Task { await store.importAniList() }
+                    }
+                    Button("إلغاء", role: .cancel) {}
+                } message: {
+                    Text("بنضيف الأنميات الجديدة لقائمتك ونحدّث تقدم الموجود بالأعلى، بدون ما نمسح أو ننزّل أي شي وبدون تغيير حالاتك اليدوية.")
+                }
+
                 Button(role: .destructive) {
                     store.disconnectAniList()
                     anilistTokenInput = ""
@@ -391,6 +416,29 @@ struct SettingsView: View {
                 .tint(.purple)
                 .disabled(store.malSyncing)
 
+                Button {
+                    showingMALImportConfirmation = true
+                } label: {
+                    Label("استيراد من MyAnimeList", systemImage: "square.and.arrow.down")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.bordered)
+                .tint(.purple)
+                .disabled(store.malSyncing)
+                .confirmationDialog(
+                    "استيراد قائمتك من MyAnimeList؟",
+                    isPresented: $showingMALImportConfirmation,
+                    titleVisibility: .visible
+                ) {
+                    Button("استيراد ودمج") {
+                        Task { await store.importMyAnimeList() }
+                    }
+                    Button("إلغاء", role: .cancel) {}
+                } message: {
+                    Text("بنضيف الأنميات الجديدة لقائمتك ونحدّث تقدم الموجود بالأعلى، بدون ما نمسح أو ننزّل أي شي وبدون تغيير حالاتك اليدوية.")
+                }
+
                 Button(role: .destructive) {
                     store.disconnectMAL()
                     malTokenInput = ""
@@ -450,7 +498,7 @@ struct SettingsView: View {
         } header: {
             Text("MyAnimeList")
         } footer: {
-            Text("تسجيل الدخول يتم داخل التطبيق عبر صفحة MyAnimeList الرسمية، ولا يصل التطبيق إلى كلمة مرورك. التوكنات تُحفظ في Keychain وتُجدّد تلقائيًا عند انتهائها، وتُستخدم لرفع تقدمك وحالتك وتقييمك فقط.")
+            Text("تسجيل الدخول يتم داخل التطبيق عبر صفحة MyAnimeList الرسمية، ولا يصل التطبيق إلى كلمة مرورك. التوكنات تُحفظ في Keychain وتُجدّد تلقائيًا عند انتهائها، وتُستخدم لرفع تقدمك وحالتك وتقييمك واستيراد قائمتك عند طلبك فقط.")
         }
     }
 
@@ -943,7 +991,7 @@ struct SettingsView: View {
             HStack {
                 Text("Anitr")
                 Spacer()
-                Text("الإصدار 2.4")
+                Text("الإصدار 2.5")
                     .foregroundColor(.secondary)
             }
             Text("قائمتك ومفاتيحك محفوظة على جهازك فقط.")
