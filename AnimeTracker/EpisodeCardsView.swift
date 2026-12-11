@@ -482,7 +482,8 @@ struct EpisodeCardsSection: View {
                             : "\(episode.episodeInSeason). \(episode.title ?? "الحلقة \(episode.episodeInSeason)")")
                             .font(.subheadline.weight(.semibold))
                             .foregroundColor(.primary)
-                            .lineLimit(2)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                             .multilineTextAlignment(.leading)
                         Text(metaLine(episode))
                             .font(.caption)
@@ -659,7 +660,7 @@ struct EpisodeDetailSheet: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 360)
+            .frame(height: 300)
             .clipped()
             .blur(radius: shielded ? 18 : 0)
 
@@ -670,7 +671,7 @@ struct EpisodeDetailSheet: View {
                 ],
                 startPoint: .top,
                 endPoint: .bottom)
-            .frame(height: 360)
+            .frame(height: 300)
 
             VStack(spacing: 0) {
                 HStack {
@@ -737,7 +738,7 @@ struct EpisodeDetailSheet: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 16)
             }
-            .frame(height: 360)
+            .frame(height: 300)
         }
     }
 
@@ -762,9 +763,10 @@ struct EpisodeDetailSheet: View {
             Text(shielded
                 ? "الحلقة \(episode.episodeInSeason)"
                 : (episode.title ?? "الحلقة \(episode.episodeInSeason)"))
-                .font(.largeTitle.bold())
+                .font(.title2.bold())
                 .foregroundColor(.white)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
             HStack(spacing: 6) {
                 Text(String(format: "S%02d • E%02d",
                             episode.season, episode.episodeInSeason))
