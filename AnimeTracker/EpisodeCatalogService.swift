@@ -81,6 +81,9 @@ struct EpisodeCatalogService {
         }
 
         var byKey: [String: EpisodeInfo] = [:]
+        var seasonMap = (entry.seasons ?? [])
+            .filter { $0.seasonNumber > 0 && $0.episodeCount > 0 }
+            .sorted { $0.seasonNumber < $1.seasonNumber }
         var seasonPosters: [String: String] = [:]
         for season in seasonMap {
             if let poster = season.posterPath, !poster.isEmpty {
@@ -93,9 +96,6 @@ struct EpisodeCatalogService {
 
         // Season map (offsets for absolute numbering). Prefer the
         // stored map; refresh from TMDB details when missing.
-        var seasonMap = (entry.seasons ?? [])
-            .filter { $0.seasonNumber > 0 && $0.episodeCount > 0 }
-            .sorted { $0.seasonNumber < $1.seasonNumber }
         let key = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if seasonMap.isEmpty, !key.isEmpty, let tmdbId = entry.tmdbId,
            let details = try? await tmdbService.details(apiKey: key, id: tmdbId) {
