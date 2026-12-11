@@ -1,0 +1,144 @@
+# متابعة أنمي — AnimeTracker
+
+تطبيق iOS أصلي (SwiftUI) لمتابعة الأنمي: قائمتك المحلية، اكتشاف أعمال جديدة عبر TMDB، ومزامنة مكتبتك مع Stremio — بدون أي خادم وسيط وبدون حساب خاص بالتطبيق.
+
+> **المتطلبات:** iPhone أو iPad بنظام iOS / iPadOS 16.0 أو أحدث. للبناء: Xcode 15 أو أحدث (أدوات Swift 5.9+) على Mac، أو GitHub Actions كما هو موضّح أدناه — لا تحتاج Mac أصلًا إذا استخدمت GitHub Actions.
+
+## ماذا يفعل التطبيق؟
+
+- **قائمتي (محلية):** تتبّع ما تشاهده وما تخطط لمشاهدته وما أكملته، مع الحلقة الحالية والتقييم، وكل ذلك محفوظ على جهازك فقط.
+- **اكتشاف (TMDB):** تصفّح وابحث في قاعدة The Movie Database عن الأنمي والمسلسلات، وأضف أي عمل إلى قائمتك. يستخدم التطبيق **مفتاح TMDB API الخاص بك** الذي تدخله بنفسك في الإعدادات — لا يوجد مفتاح مدمج في التطبيق.
+- **ربط Stremio ومزامنة تلقائية:** اربط حساب Stremio من داخل التطبيق، فتتم مزامنة مكتبتك (ما في مكتبة Stremio يظهر في قائمتك والعكس بحسب حالة المزامنة)، حتى تبقى قائمتك موحّدة بين التطبيق وStremio.
+
+## الخصوصية
+
+- مفاتيحك (مفتاح TMDB وبيانات جلسة Stremio) تُحفظ في **Keychain** على جهازك، ولا تُرفع إلى أي مكان.
+- قائمتك محفوظة **على الجهاز**؛ لا يوجد خادم للمطوّر ولا تتبّع ولا إعلانات.
+- الاتصالات الخارجية الوحيدة هي إلى TMDB وStremio مباشرة من جهازك، وبمفاتيحك أنت.
+- لا تضع مفتاح TMDB أو كلمة مرور Stremio في أي ملف داخل المستودع (repo) — مكانها الوحيد هو شاشة الإعدادات داخل التطبيق.
+
+## البناء
+
+### الخيار 1: GitHub Actions (بدون Mac) — الموصى به
+
+المستودع يحتوي workflow جاهزًا: [`.github/workflows/build-ipa.yml`](.github/workflows/build-ipa.yml) باسم **Build Unsigned IPA**. يبني التطبيق على `macos-latest` بدون توقيع (unsigned) ويغلّفه في ملف IPA.
+
+1. ارفع هذا المشروع إلى مستودع GitHub خاص أو عام (الملفات المطلوبة: `AnimeTracker/`, `AnimeTracker.xcodeproj/`, `.github/`).
+2. افتح تبويب **Actions** في المستودع، واختر **Build Unsigned IPA** من القائمة.
+3. اضغط **Run workflow** (أو ادفع أي تعديل على ملفات التطبيق — الـ workflow يعمل أيضًا تلقائيًا عند الـ push).
+4. انتظر انتهاء التشغيل (علامة ✓ خضراء)، ثم افتح صفحة التشغيل ونزّل الـ artifact المسمى **AnimeTracker-unsigned** من قسم **Artifacts** أسفل الصفحة.
+5. فك ضغط الـ artifact لتحصل على `AnimeTracker-unsigned.ipa`، ثم ثبّته على جهازك بإحدى طرق الـ sideloading أدناه.
+
+> ملاحظة: الـ IPA الناتج **غير موقّع** عمدًا (`CODE_SIGNING_ALLOWED=NO`)، لذلك لا يمكن تثبيته مباشرة من الملفات — يحتاج توقيعًا بحساب Apple ID الخاص بك عبر AltStore أو SideStore كما يلي.
+
+### الخيار 2: Xcode على Mac
+
+1. افتح `AnimeTracker.xcodeproj` في Xcode 15 أو أحدث.
+2. اختر scheme **AnimeTracker** وجهازك (أو محاكيًا بنظام iOS 16+).
+3. للتثبيت على جهازك الحقيقي: من **Signing & Capabilities** اختر فريقك الشخصي (Personal Team) بحساب Apple ID المجاني — قد تحتاج تغيير Bundle Identifier إذا تعارض — ثم اضغط **Run** (⌘R).
+4. لإنتاج IPA غير موقّع مثل الـ workflow: من الطرفية داخل مجلد المشروع:
+
+   ```sh
+   xcodebuild -project AnimeTracker.xcodeproj -scheme AnimeTracker \
+     -configuration Release -sdk iphoneos -derivedDataPath build \
+     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+   mkdir -p Payload
+   cp -R build/Build/Products/Release-iphoneos/AnimeTracker.app Payload/
+   zip -r AnimeTracker-unsigned.ipa Payload
+   ```
+
+لا يحتاج المشروع XcodeGen أو CocoaPods أو Swift Package Manager — مشروع Xcode عادي بلا تبعيات خارجية.
+
+## تثبيت الـ IPA على جهازك (Sideloading)
+
+### قبل البدء: وضع المطوّر (Developer Mode)
+
+على iOS 16 أو أحدث، التطبيقات المثبّتة بهذه الطريقة تتطلب تفعيل وضع المطوّر مرة واحدة:
+
+1. افتح **الإعدادات > الخصوصية والأمان**، وانزل إلى **وضع المطوّر (Developer Mode)** وفعّله.
+2. أعد تشغيل الجهاز عندما يطلب ذلك، وبعد الإقلاع أكّد التفعيل وأدخل رمز القفل.
+3. إذا لم يظهر خيار «وضع المطوّر»، وصّل الجهاز بكمبيوتر مرة واحدة أو ثبّت تطبيقًا عبر AltStore/SideStore أولًا ثم عد إلى الإعدادات.
+
+### AltStore
+
+1. ثبّت **AltServer** على كمبيوترك (Mac أو Windows) من [altstore.io](https://altstore.io)، وثبّت **AltStore** على جهاز iOS باتباع تعليمات الموقع (يتطلب تسجيل الدخول بـ Apple ID الخاص بك داخل AltServer/AltStore).
+2. انقل `AnimeTracker-unsigned.ipa` إلى جهازك (AirDrop أو iCloud Drive أو تطبيق الملفات).
+3. افتح AltStore، واذهب إلى تبويب **My Apps**، واضغط **+** أعلى الشاشة، واختر ملف الـ IPA.
+4. انتظر اكتمال التثبيت، ثم افتح «متابعة أنمي» من الشاشة الرئيسية. إذا ظهر تنبيه «مطوّر غير موثوق»، اذهب إلى **الإعدادات > عام > VPN وإدارة الجهاز** ووثّق حسابك.
+
+### SideStore
+
+1. ثبّت **SideStore** على جهازك باتباع دليل [sidestore.io](https://sidestore.io) (يتطلب مرة واحدة كمبيوترًا لإعداد ملف الاقتران pairing file، وبعدها يعمل من الجهاز نفسه عبر VPN محلي).
+2. انقل `AnimeTracker-unsigned.ipa` إلى جهازك.
+3. افتح SideStore، واضغط **+** في تبويب **My Apps**، واختر ملف الـ IPA وسجّل الدخول بـ Apple ID الخاص بك عند الطلب.
+4. بعد التثبيت افتح التطبيق، ووثّق المطوّر من **الإعدادات > عام > VPN وإدارة الجهاز** إذا طُلب ذلك.
+
+### حدود حساب Apple ID المجاني — مهم
+
+- التطبيق الموقّع بحساب مجاني **تنتهي صلاحيته بعد 7 أيام**؛ بعدها لن يفتح حتى تعيد توقيعه/تحديثه (refresh) من AltStore أو SideStore. التحديث لا يحذف بياناتك ولا قائمتك.
+- بحد أقصى **3 تطبيقات** مثبّتة بهذه الطريقة في الوقت نفسه على الجهاز (بما فيها AltStore/SideStore نفسه عادةً).
+- اجعل AltStore/SideStore يحدّث تلقائيًا قبل انتهاء الأسبوع (AltStore يحتاج أن يكون الكمبيوتر على الشبكة نفسها، وSideStore يحدّث من الجهاز نفسه)، أو حدّث يدويًا كل بضعة أيام.
+- حساب Apple Developer المدفوع يلغي حدّ الـ 7 أيام، لكنه ليس مطلوبًا لاستخدام هذا التطبيق.
+
+## الإعداد داخل التطبيق
+
+### مفتاح TMDB API
+
+قسم «اكتشاف» يحتاج مفتاحك الخاص (مجاني):
+
+1. أنشئ حسابًا على [themoviedb.org](https://www.themoviedb.org) إن لم يكن لديك حساب.
+2. اذهب إلى **Settings > API** (الإعدادات > API) واطلب مفتاحًا (اختر الاستخدام الشخصي/المطوّر كما يناسبك).
+3. انسخ **API Key (v3 auth)** — المفتاح القصير، وليس رمز Read Access Token الطويل (v4).
+4. في التطبيق: افتح **الإعدادات**، والصق المفتاح في حقل مفتاح TMDB، واحفظ. يُحفظ المفتاح في Keychain على جهازك فقط.
+
+بدون المفتاح تعمل قائمتك المحلية وربط Stremio، ويبقى «اكتشاف» متوقفًا حتى تدخل المفتاح.
+
+### ربط Stremio
+
+1. في التطبيق افتح **الإعدادات > Stremio** واختر ربط الحساب.
+2. سجّل الدخول ببيانات حساب Stremio الخاص بك داخل التطبيق (تُستخدم الجلسة للمزامنة وتُحفظ في Keychain).
+3. بعد الربط تتم المزامنة تلقائيًا: مكتبة Stremio تنعكس في قائمتك، وتعديلاتك تُزامَن راجعة إلى حسابك. يمكنك قطع الربط في أي وقت من الإعدادات نفسها دون حذف قائمتك المحلية.
+
+## حل المشكلات
+
+- **«مفتاح TMDB غير صالح» أو قسم اكتشاف فارغ:** تأكد أنك نسخت مفتاح **v3** من **Settings > API** في themoviedb.org (وليس رمز v4 الطويل)، وبدون مسافات زائدة في البداية أو النهاية. أعد لصقه في إعدادات التطبيق واحفظ، ثم تحقق من اتصال الإنترنت. المفاتيح الجديدة قد تحتاج دقائق حتى تُفعَّل لدى TMDB.
+- **انقطع ربط Stremio أو توقفت المزامنة:** افتح **الإعدادات > Stremio** واقطع الربط ثم أعد ربط الحساب وتسجيل الدخول (قد تنتهي الجلسة أو تتغير كلمة المرور). قائمتك المحلية لا تُحذف عند قطع الربط.
+- **التطبيق لا يفتح بعد أسبوع («غير متاح» أو يغلق فورًا):** انتهت صلاحية التوقيع المجاني (7 أيام). افتح AltStore أو SideStore واضغط **Refresh** بجانب التطبيق (مع تشغيل AltServer على الشبكة نفسها إن كنت تستخدم AltStore)، ثم افتح التطبيق — بياناتك كما هي.
+- **لا يظهر «وضع المطوّر» في الإعدادات:** حدّث iOS إلى 16 أو أحدث، ووصّل الجهاز بكمبيوتر أو ثبّت AltStore/SideStore أولًا، ثم ابحث في **الإعدادات > الخصوصية والأمان**.
+- **فشل الـ workflow في GitHub Actions:** افتح سجل الخطوة الفاشلة؛ غالبًا السبب ملف Swift ناقص أو خطأ تجميع. تأكد أن كل ملفات `AnimeTracker/*.swift` مرفوعة، وأن اسم الـ scheme هو `AnimeTracker`.
+- **رسالة «مطوّر غير موثوق» عند أول فتح:** **الإعدادات > عام > VPN وإدارة الجهاز** > حسابك > **توثيق**.
+
+## بنية المشروع
+
+```
+AnimeTracker.xcodeproj/        مشروع Xcode (هدف واحد، iOS 16.0، SwiftUI)
+AnimeTracker/
+  AnimeTrackerApp.swift        نقطة دخول التطبيق
+  Models.swift                 نماذج البيانات
+  Keychain.swift               حفظ المفاتيح في Keychain
+  Store.swift                  مخزن القائمة المحلية والحالة
+  TMDBService.swift            عميل TMDB API
+  StremioService.swift         عميل Stremio والمزامنة
+  ContentView.swift            الواجهة الرئيسية
+  MyListView.swift             قائمتي
+  DiscoverView.swift           اكتشاف (TMDB)
+  EntryDetailView.swift        تفاصيل العمل
+  SettingsView.swift           الإعدادات (TMDB + Stremio)
+  Assets.xcassets/             أيقونة التطبيق ولون التمييز
+.github/workflows/build-ipa.yml  بناء IPA غير موقّع عبر GitHub Actions
+```
+
+- Bundle Identifier: `com.ghazoul.animetracker` — اسم العرض: «متابعة أنمي».
+- لا تبعيات خارجية، ولا مفاتيح أو أسرار داخل المستودع.
+
+---
+
+# AnimeTracker (English summary)
+
+A standalone native iOS anime tracker built with SwiftUI (iOS 16.0+, iPhone & iPad, no external dependencies). It keeps a **local on-device list**, offers **TMDB discovery using your own API key** entered in Settings, and **links your Stremio account with automatic library sync**. Keys/session data live in the **Keychain**; your list never leaves the device except to TMDB/Stremio directly.
+
+**Build without a Mac:** push this repo to GitHub, open **Actions → Build Unsigned IPA → Run workflow**, then download the **AnimeTracker-unsigned** artifact and unzip it to get `AnimeTracker-unsigned.ipa`. The workflow builds with `CODE_SIGNING_ALLOWED=NO` on `macos-latest`. **With a Mac:** open `AnimeTracker.xcodeproj` in Xcode 15+ (Swift 5.9+ toolchain; `SWIFT_VERSION` is the 5.0 language mode Xcode expects) and run, or use the `xcodebuild` command in the Arabic section above to produce the same unsigned IPA.
+
+**Sideload:** enable **Developer Mode** (Settings → Privacy & Security → Developer Mode, restart), then install the IPA with **AltStore** (AltServer on your computer, My Apps → + → pick the IPA) or **SideStore** (My Apps → + → pick the IPA), trusting your Apple ID under Settings → General → VPN & Device Management if prompted. A free Apple ID signs for **7 days** with at most **3 sideloaded apps** — refresh from AltStore/SideStore before expiry; your data is preserved.
+
+**Setup:** get a free TMDB **v3 API key** at themoviedb.org → Settings → API and paste it into the app's Settings; link Stremio from Settings inside the app for automatic sync. Troubleshooting: invalid TMDB key → re-copy the v3 key without spaces; Stremio sync stops → disconnect and reconnect in Settings; app won't open after a week → refresh it in AltStore/SideStore.

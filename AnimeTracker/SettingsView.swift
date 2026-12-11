@@ -1,0 +1,295 @@
+import SwiftUI
+
+struct SettingsView: View {
+    @EnvironmentObject private var store: Store
+
+    @State private var tmdbKeyInput = ""
+    @State private var tmdbMessage: String?
+
+    @State private var linkCode: String?
+    @State private var linkURL: URL?
+    @State private var isConnecting = false
+    @State private var connectMessage: String?
+    @State private var pollTask: Task<Void, Never>?
+
+    private let stremioService = StremioService()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                tmdbSection
+                stremioSection
+                aboutSection
+            }
+            .navigationTitle("الإعدادات")
+            .onAppear {
+                tmdbKeyInput = store.tmdbApiKey
+            }
+            .onDisappear {
+                pollTask?.cancel()
+                pollTask = nil
+                isConnecting = false
+            }
+        }
+    }
+
+    // MARK: - TMDB
+
+    private var tmdbSection: some View {
+        Section {
+            SecureField("مفتاح TMDB API", text: $tmdbKeyInput)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+                .environment(\.layoutDirection, .leftToRight)
+
+            HStack {
+                Button {
+                    store.saveTMDBKey(tmdbKeyInput)
+                    tmdbKeyInput = store.tmdbApiKey
+                    tmdbMessage = store.hasTMDBKey ? "حُفظ المفتاح على جهازك." : "أدخل المفتاح أولًا."
+                } label: {
+                    Label("حفظ المفتاح", systemImage: "checkmark.circle.fill")
+                }
+                .disabled(tmdbKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                Spacer()
+
+                if store.hasTMDBKey {
+                    Button(role: .destructive) {
+                        store.clearTMDBKey()
+                        tmdbKeyInput = ""
+                        tmdbMessage = "حُذف المفتاح من الجهاز."
+                    } label: {
+                        Label("مسح", systemImage: "trash")
+                    }
+                }
+            }
+
+            if let tmdbMessage {
+                Text(tmdbMessage)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+
+            Link(destination: URL(string: "https://www.themoviedb.org/settings/api")!) {
+                Label("احصل على مفتاح API من TMDB", systemImage: "arrow.up.left.square")
+            }
+        } header: {
+            Text("TMDB")
+        } footer: {
+            Text("يُستخدم المفتاح لاكتشاف الأنمي والبحث عنه وجلب بياناته. يُحفظ في سلسلة مفاتيح الجهاز (Keychain) ولا يغادره إلا إلى TMDB.")
+        }
+    }
+
+    // MARK: - Stremio
+
+    private var stremioSection: some View {
+        Section {
+            if store.stremioConnected {
+                connectedContent
+            } else if isConnecting, let linkCode {
+                connectingContent(code: linkCode)
+            } else {
+                disconnectedContent
+            }
+
+            if let connectMessage {
+                Text(connectMessage)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        } header: {
+            Text("Stremio")
+        } footer: {
+            Text("اربط حساب Stremio لمزامنة مكتبتك تلقائيًا: تُستورد المسلسلات اليابانية المتحركة فقط، ولا تُحذف أي عناصر من قائمتك، ولا يتغيّر تقييمك أو ملاحظاتك.")
+        }
+    }
+
+    private var disconnectedContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("غير مرتبط", systemImage: "link.badge.plus")
+                .foregroundColor(.secondary)
+            Text("عند الربط سيظهر رمز؛ افتح رابط الموافقة وسجّل دخولك في Stremio للموافقة عليه. لا يصل التطبيق إلى كلمة مرورك أبدًا.")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+            Button {
+                startConnecting()
+            } label: {
+                Label("ربط حساب Stremio", systemImage: "link")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.purple)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func connectingContent(code: String) -> some View {
+        VStack(spacing: 14) {
+            Text("رمز الربط")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+
+            Text(code)
+                .font(.system(size: 40, weight: .bold, design: .monospaced))
+                .textSelection(.enabled)
+                .environment(\.layoutDirection, .leftToRight)
+
+            if let linkURL {
+                Link(destination: linkURL) {
+                    Label("فتح رابط الموافقة في Stremio", systemImage: "arrow.up.left.square.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.purple)
+            }
+
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("بانتظار موافقتك في Stremio…")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+
+            Button("إلغاء", role: .cancel) {
+                cancelConnecting()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+    }
+
+    private var connectedContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("مرتبط بحساب Stremio", systemImage: "checkmark.circle.fill")
+                .foregroundColor(.green)
+
+            if let lastSyncDate = store.lastSyncDate {
+                Text("آخر مزامنة: \(Self.dateFormatter.string(from: lastSyncDate))")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+            if let lastSyncMessage = store.lastSyncMessage {
+                Text(lastSyncMessage)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+
+            Button {
+                Task { await store.syncStremio() }
+            } label: {
+                if store.stremioSyncing {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("جارٍ المزامنة…")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                } else {
+                    Label("المزامنة الآن", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.purple)
+            .disabled(store.stremioSyncing)
+
+            Button(role: .destructive) {
+                store.disconnectStremio()
+            } label: {
+                Label("فصل حساب Stremio", systemImage: "link.badge.minus")
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    // MARK: - Connect flow
+
+    @MainActor
+    private func startConnecting() {
+        guard !isConnecting else { return }
+        isConnecting = true
+        connectMessage = nil
+        linkCode = nil
+        linkURL = nil
+
+        pollTask = Task {
+            do {
+                let link = try await stremioService.createLink()
+                guard !Task.isCancelled else { return }
+                linkCode = link.code
+                linkURL = link.link
+
+                // Poll every 3 seconds for up to ~5 minutes.
+                for _ in 0..<100 {
+                    try await Task.sleep(nanoseconds: 3_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    if let authKey = try await stremioService.pollLink(code: link.code) {
+                        guard !Task.isCancelled else { return }
+                        store.connectStremio(authKey: authKey)
+                        connectMessage = "تم ربط حساب Stremio بنجاح."
+                        isConnecting = false
+                        linkCode = nil
+                        linkURL = nil
+                        await store.syncStremio()
+                        return
+                    }
+                }
+                connectMessage = "انتهت مهلة الربط. حاول مرة أخرى ووافق على الرمز بسرعة أكبر."
+            } catch is CancellationError {
+                return
+            } catch {
+                if !Task.isCancelled {
+                    connectMessage = (error as? LocalizedError)?.errorDescription
+                        ?? "تعذّر بدء ربط Stremio."
+                }
+            }
+            if !Task.isCancelled {
+                isConnecting = false
+                linkCode = nil
+                linkURL = nil
+            }
+        }
+    }
+
+    @MainActor
+    private func cancelConnecting() {
+        pollTask?.cancel()
+        pollTask = nil
+        isConnecting = false
+        linkCode = nil
+        linkURL = nil
+        connectMessage = "أُلغي الربط."
+    }
+
+    // MARK: - About
+
+    private var aboutSection: some View {
+        Section("حول التطبيق") {
+            HStack {
+                Text("متابعة أنمي")
+                Spacer()
+                Text("الإصدار 1.0")
+                    .foregroundColor(.secondary)
+            }
+            Text("قائمتك ومفاتيحك محفوظة على جهازك فقط.")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+        }
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+}

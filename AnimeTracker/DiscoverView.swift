@@ -1,0 +1,345 @@
+import SwiftUI
+
+struct DiscoverView: View {
+    @EnvironmentObject private var store: Store
+    @Binding var selectedTab: Int
+
+    @State private var shows: [TMDBShow] = []
+    @State private var searchText = ""
+    @State private var isSearching = false
+    @State private var page = 1
+    @State private var totalPages = 1
+    @State private var isLoading = false
+    @State private var isLoadingMore = false
+    @State private var errorMessage: String?
+    @State private var addingIds: Set<Int> = []
+    @State private var addedMessage: String?
+
+    private let tmdbService = TMDBService()
+    private let columns = [GridItem(.adaptive(minimum: 108), spacing: 14)]
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if !store.hasTMDBKey {
+                    missingKeyState
+                } else {
+                    content
+                }
+            }
+            .navigationTitle("اكتشف أنمي")
+            .searchable(text: $searchText, prompt: "ابحث عن أنمي")
+            .onSubmit(of: .search) {
+                Task { await runSearch() }
+            }
+            .onChange(of: searchText) { newValue in
+                if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, isSearching {
+                    Task { await loadPopular() }
+                }
+            }
+            .task {
+                if store.hasTMDBKey, shows.isEmpty {
+                    await loadPopular()
+                }
+            }
+            .onChange(of: store.tmdbApiKey) { _ in
+                if store.hasTMDBKey, shows.isEmpty {
+                    Task { await loadPopular() }
+                }
+            }
+        }
+    }
+
+    // MARK: - States
+
+    private var missingKeyState: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "key.fill")
+                .font(.system(size: 48))
+                .foregroundColor(.purple)
+            Text("يلزم مفتاح TMDB API")
+                .font(.title3.bold())
+            Text("لاكتشاف الأنمي والبحث عنه، أضف مفتاح TMDB API الخاص بك من الإعدادات. المفتاح يُحفظ على جهازك فقط.")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+            Button {
+                selectedTab = 2
+            } label: {
+                Label("الذهاب إلى الإعدادات", systemImage: "gearshape.fill")
+                    .font(.headline)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(Color.purple)
+                    .foregroundColor(.white)
+                    .clipShape(Capsule())
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var content: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(isSearching ? "نتائج البحث" : "الأكثر رواجًا الآن")
+                    .font(.headline)
+
+                if let addedMessage {
+                    Label(addedMessage, systemImage: "checkmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundColor(.green)
+                }
+
+                if isLoading {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("جارٍ التحميل…")
+                            .foregroundColor(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 40)
+                } else if let errorMessage {
+                    VStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.title2)
+                            .foregroundColor(.orange)
+                        Text(errorMessage)
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button("إعادة المحاولة") {
+                            Task {
+                                if isSearching {
+                                    await runSearch()
+                                } else {
+                                    await loadPopular()
+                                }
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.purple)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 32)
+                } else if shows.isEmpty {
+                    Text(isSearching ? "لا توجد نتائج لهذا البحث." : "لا توجد عناصر لعرضها حاليًا.")
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 40)
+                } else {
+                    LazyVGrid(columns: columns, spacing: 18) {
+                        ForEach(shows) { show in
+                            DiscoverCard(
+                                show: show,
+                                isInList: store.contains(tmdbId: show.id),
+                                isAdding: addingIds.contains(show.id)
+                            ) {
+                                Task { await add(show) }
+                            }
+                        }
+                    }
+
+                    if page < totalPages {
+                        Button {
+                            Task { await loadMore() }
+                        } label: {
+                            if isLoadingMore {
+                                ProgressView()
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                            } else {
+                                Text("تحميل المزيد")
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.purple)
+                        .disabled(isLoadingMore)
+                    }
+                }
+            }
+            .padding()
+        }
+        .refreshable {
+            if isSearching {
+                await runSearch()
+            } else {
+                await loadPopular()
+            }
+        }
+    }
+
+    // MARK: - Loading
+
+    @MainActor
+    private func loadPopular() async {
+        guard store.hasTMDBKey, !isLoading else { return }
+        isSearching = false
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            let response = try await tmdbService.discoverAnime(apiKey: store.tmdbApiKey, page: 1)
+            shows = response.results
+            page = response.page
+            totalPages = response.totalPages
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? "حدث خطأ غير متوقع."
+        }
+    }
+
+    @MainActor
+    private func runSearch() async {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard store.hasTMDBKey, !query.isEmpty, !isLoading else { return }
+        isSearching = true
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            let response = try await tmdbService.searchAnime(apiKey: store.tmdbApiKey, query: query, page: 1)
+            shows = response.results
+            page = response.page
+            totalPages = response.totalPages
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? "حدث خطأ غير متوقع."
+        }
+    }
+
+    @MainActor
+    private func loadMore() async {
+        guard store.hasTMDBKey, !isLoadingMore, page < totalPages else { return }
+        isLoadingMore = true
+        defer { isLoadingMore = false }
+        do {
+            let nextPage = page + 1
+            let response: TMDBListResponse
+            if isSearching {
+                response = try await tmdbService.searchAnime(
+                    apiKey: store.tmdbApiKey,
+                    query: searchText,
+                    page: nextPage
+                )
+            } else {
+                response = try await tmdbService.discoverAnime(apiKey: store.tmdbApiKey, page: nextPage)
+            }
+            let knownIds = Set(shows.map { $0.id })
+            shows.append(contentsOf: response.results.filter { !knownIds.contains($0.id) })
+            page = response.page
+            totalPages = response.totalPages
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? "حدث خطأ غير متوقع."
+        }
+    }
+
+    @MainActor
+    private func add(_ show: TMDBShow) async {
+        guard !addingIds.contains(show.id), !store.contains(tmdbId: show.id) else { return }
+        addingIds.insert(show.id)
+        defer { addingIds.remove(show.id) }
+
+        // Fetch details for the episode count; fall back to list data.
+        let details = try? await tmdbService.details(apiKey: store.tmdbApiKey, id: show.id)
+        var genres = TMDBService.genreNames(for: details?.genres)
+        if genres.isEmpty {
+            genres = TMDBService.genreNames(for: show.genreIds)
+        }
+
+        let entry = AnimeEntry(
+            tmdbId: show.id,
+            title: details?.displayTitle ?? show.displayTitle,
+            originalTitle: details?.originalName ?? show.originalName ?? "",
+            posterPath: details?.posterPath ?? show.posterPath,
+            overview: details?.overview ?? show.overview ?? "",
+            totalEpisodes: details?.numberOfEpisodes ?? 0,
+            watchedEpisodes: 0,
+            status: .plan,
+            genres: genres
+        )
+        store.addOrUpdate(entry)
+        addedMessage = "أُضيف «\(entry.title)» إلى قائمتك."
+    }
+}
+
+// MARK: - Card
+
+private struct DiscoverCard: View {
+    let show: TMDBShow
+    let isInList: Bool
+    let isAdding: Bool
+    let onAdd: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            AsyncImage(url: show.posterURL) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFill()
+                case .failure:
+                    posterPlaceholder
+                case .empty:
+                    ZStack {
+                        posterPlaceholder
+                        ProgressView()
+                    }
+                @unknown default:
+                    posterPlaceholder
+                }
+            }
+            .frame(height: 160)
+            .frame(maxWidth: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+
+            Text(show.displayTitle)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 8) {
+                if let year = show.year {
+                    Text(year)
+                }
+                if let vote = show.voteAverage, vote > 0 {
+                    Label(String(format: "%.1f", vote), systemImage: "star.fill")
+                        .foregroundColor(.yellow)
+                }
+            }
+            .font(.caption)
+            .foregroundColor(.secondary)
+
+            Button(action: onAdd) {
+                if isAdding {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                } else if isInList {
+                    Label("في قائمتك", systemImage: "checkmark")
+                        .font(.footnote.bold())
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                } else {
+                    Label("إضافة", systemImage: "plus")
+                        .font(.footnote.bold())
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(isInList ? .gray : .purple)
+            .disabled(isInList || isAdding)
+        }
+    }
+
+    private var posterPlaceholder: some View {
+        ZStack {
+            Color.purple.opacity(0.18)
+            Image(systemName: "photo")
+                .foregroundColor(.purple)
+        }
+    }
+}
