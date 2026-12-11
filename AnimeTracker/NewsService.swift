@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 
 // MARK: - Anime news (Nexep 3.1)
 //
@@ -42,7 +43,7 @@ struct NewsService {
     /// One feed failing does not hide the other; throws only when
     /// both fail and there is no cache.
     func fetchNews(forceRefresh: Bool = false) async throws -> [NewsItem] {
-        let cacheKey = "news:feeds:v1"
+        let cacheKey = "news:feeds:v2"
         if !forceRefresh,
            let cached = await MetadataCache.shared.data(forKey: cacheKey),
            !cached.isEmpty,
@@ -74,9 +75,16 @@ struct NewsService {
         }
 
         var seen = Set<String>()
-        let merged = all
+        var merged = all
             .sorted { ($0.publishedAt ?? .distantPast) > ($1.publishedAt ?? .distantPast) }
             .filter { seen.insert($0.link).inserted }
+        // Fill missing images from the article's og:image.
+        await withTaskGroup(of: (Int, String?).self) { group in
+            for (i, item) in merged.enumerated().prefix(30) where item.imageURL == nil {
+                group.addTask { (i, await Self.ogImage(for: item.link)) }
+            }
+            for await (i, img) in group { merged[i].imageURL = img }
+        }
         if let data = try? JSONEncoder().encode(merged) {
             await MetadataCache.shared.store(
                 data, forKey: cacheKey, ttl: 30 * 60)
@@ -95,7 +103,27 @@ struct NewsService {
             throw NSError(domain: "NexepNews", code: http.statusCode)
         }
         let parser = RSSParser(source: feed.source)
-        return parser.parse(data)
+        return parser.parse(data).filter(Self.isNotSpanish)
+    }
+
+    /// Drops items that are most likely Spanish.
+    static func isNotSpanish(_ item: NewsItem) -> Bool {
+        let r = NLLanguageRecognizer()
+        r.processString(item.title + ". " + item.summary)
+        return (r.languageHypotheses(withMaximum: 3)[.spanish] ?? 0) < 0.5
+    }
+
+    /// Reads the og:image meta tag from the article page.
+    static func ogImage(for link: String) async -> String? {
+        guard let url = URL(string: link),
+              let (data, _) = try? await URLSession.shared.data(from: url),
+              let html = String(data: data.prefix(200_000), encoding: .utf8),
+              let regex = try? NSRegularExpression(
+                pattern: #"<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']"#,
+                options: .caseInsensitive),
+              let m = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+              let r = Range(m.range(at: 1), in: html) else { return nil }
+        return String(html[r])
     }
 }
 
@@ -113,6 +141,7 @@ private final class RSSParser: NSObject, XMLParserDelegate {
     private var pubDate = ""
     private var category = ""
     private var imageURL: String?
+    private var content = ""
 
     init(source: String) {
         self.source = source
@@ -137,7 +166,7 @@ private final class RSSParser: NSObject, XMLParserDelegate {
         if elementName == "item" {
             inItem = true
             title = ""; link = ""; summary = ""
-            pubDate = ""; category = ""; imageURL = nil
+            pubDate = ""; category = ""; imageURL = nil; content = ""
         }
         guard inItem else { return }
         if elementName == "media:thumbnail" || elementName == "media:content",
@@ -158,9 +187,15 @@ private final class RSSParser: NSObject, XMLParserDelegate {
         case "link": link += string
         case "description": summary += string
         case "pubDate": pubDate += string
+        case "content:encoded": content += string
         case "category": if category.isEmpty { category += string }
         default: break
         }
+    }
+
+    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+        guard inItem, let s = String(data: CDATABlock, encoding: .utf8) else { return }
+        self.parser(parser, foundCharacters: s)
     }
 
     func parser(
@@ -184,7 +219,8 @@ private final class RSSParser: NSObject, XMLParserDelegate {
                 category: category.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? nil
                     : category.trimmingCharacters(in: .whitespacesAndNewlines),
-                imageURL: imageURL ?? Self.firstImageURL(in: summary)))
+                imageURL: imageURL ?? Self.firstImageURL(in: summary)
+                    ?? Self.firstImageURL(in: content)))
         }
         currentElement = ""
     }

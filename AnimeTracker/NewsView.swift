@@ -154,7 +154,8 @@ struct NewsView: View {
     @ViewBuilder
     private func newsCard(_ item: NewsItem) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let imageURL = item.imageURL, let url = URL(string: imageURL) {
+            if let imageURL = item.imageURL,
+               let url = URL(string: imageURL.replacingOccurrences(of: "http://", with: "https://")) {
                 AsyncImage(url: url) { phase in
                     switch phase {
                     case .success(let image):
