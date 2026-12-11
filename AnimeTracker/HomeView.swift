@@ -362,7 +362,9 @@ struct HomeView: View {
                             .font(.title3.bold())
                             .foregroundColor(.primary)
                             .lineLimit(1)
-                        Text(store.appleSignedIn
+                        Text(store.googleSignedIn
+                             ? "مسجّل بـ Google • اضغط لملفك ومفضلتك"
+                             : store.appleSignedIn
                              ? "مسجّل بـ Apple • اضغط لملفك ومفضلتك"
                              : "ضيف • اضغط لملفك ومفضلتك")
                             .font(.caption)

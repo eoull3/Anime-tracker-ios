@@ -116,9 +116,10 @@ struct SettingsView: View {
                 }
                 .padding(.vertical, 4)
             }
+            GoogleSignInSection()
             AppleSignInSection()
         } header: {
-            Text("الملف الشخصي وحساب Apple")
+            Text("الملف الشخصي والحساب")
         }
     }
 
@@ -554,6 +555,8 @@ struct SettingsView: View {
 
     private var connectionStatusSection: some View {
         Section {
+            connectionRow(name: "Google (هوية محلية)", systemImage: "person.crop.circle.badge.checkmark",
+                          connected: store.googleSignedIn)
             connectionRow(name: "Apple (هوية محلية)", systemImage: "apple.logo",
                           connected: store.appleSignedIn)
             connectionRow(name: "Stremio", systemImage: "play.tv.fill",
@@ -905,6 +908,7 @@ struct SettingsView: View {
     private var advancedSection: some View {
         Section {
             DisclosureGroup(isExpanded: $advancedExpanded) {
+                advancedGoogleContent
                 advancedTMDBContent
                 advancedAniListContent
                 advancedMALContent
@@ -913,7 +917,31 @@ struct SettingsView: View {
                     .font(.subheadline.weight(.semibold))
             }
         } footer: {
-            Text("ما تحتاج هالقسم عادة: مفتاح TMDB وClient IDs وتوكنات AniList/MyAnimeList اليدوية محفوظة هنا بعيدًا عن الطريق. كلها تُحفظ على جهازك فقط (المفاتيح والتوكنات في Keychain).")
+            Text("ما تحتاج هالقسم عادة: Google Client ID ومفتاح TMDB وClient IDs وتوكنات AniList/MyAnimeList اليدوية محفوظة هنا بعيدًا عن الطريق. كلها تُحفظ على جهازك فقط (المفاتيح والتوكنات في Keychain).")
+        }
+    }
+
+    @ViewBuilder
+    private var advancedGoogleContent: some View {
+        Text("Google")
+            .font(.headline)
+            .padding(.top, 8)
+        TextField("Client ID الخاص بـ Google (iOS)", text: $store.googleClientId)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled(true)
+            .environment(\.layoutDirection, .leftToRight)
+        if store.hasGoogleClientId && !GoogleSignInService.isValidClientId(store.googleClientId) {
+            Text("شكل Client ID غير صحيح: لازم ينتهي بـ .apps.googleusercontent.com ويكون لعميل OAuth من نوع iOS.")
+                .font(.caption.bold())
+                .foregroundColor(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        Text("أنشئ عميل OAuth من نوع iOS في Google Cloud Console بمعرّف حزمة com.ghazoul.animetracker والصق Client ID هنا، ثم سجّل دخولك من قسم «الملف الشخصي والحساب» فوق. Client ID ليس سرًا ويُحفظ على جهازك، وتوكنات Google في Keychain. الخطوات الكاملة تحت زر تسجيل الدخول بـ Google.")
+            .font(.caption)
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        Link(destination: URL(string: "https://console.cloud.google.com/apis/credentials")!) {
+            Label("افتح Google Cloud Console", systemImage: "arrow.up.left.square")
         }
     }
 
@@ -1314,7 +1342,7 @@ struct SettingsView: View {
             Text("قائمتك ومفاتيحك محفوظة على جهازك فقط.")
                 .font(.footnote)
                 .foregroundColor(.secondary)
-            Text("جديد 3.2: صفحة ملف شخصي غنية ببانر وأزرار مشاركة وإعدادات دائرية وصورة متداخلة وزر تعديل وبطاقات إحصائيات وبطاقة ملخص شهري وشارات إنجازات سداسية ومفضلة، وتبويب ملف شخصي واضح بدل قائمة More السادة، وقسم «المزيد» مصمم بروابط للإحصائيات وبطاقة السنة والقوائم والأصدقاء والأخبار والإعدادات. كل الأرقام من سجل مشاهدتك الحقيقي، ولا متابعين ولا أتابعهم.")
+            Text("جديد 3.2: تسجيل دخول بـ Google (بديل عملي عن Apple الذي قد يرفضه توقيع SideStore المجاني؛ يحتاج Client ID تنشئه مرة وحدة في Google Cloud Console)، وصفحة ملف شخصي غنية ببانر وأزرار مشاركة وإعدادات دائرية وصورة متداخلة وزر تعديل وبطاقات إحصائيات وبطاقة ملخص شهري وشارات إنجازات سداسية ومفضلة، وتبويب ملف شخصي واضح بدل قائمة More السادة، وقسم «المزيد» مصمم بروابط للإحصائيات وبطاقة السنة والقوائم والأصدقاء والأخبار والإعدادات. كل الأرقام من سجل مشاهدتك الحقيقي، ولا متابعين ولا أتابعهم.")
                 .font(.footnote)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

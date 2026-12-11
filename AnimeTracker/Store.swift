@@ -187,6 +187,28 @@ final class Store: ObservableObject {
     @Published var appleMessage: String?
     private let appleSignInService = AppleSignInService()
 
+    // MARK: Sign in with Google (Anitr 3.2, local identity)
+    /// Practical alternative to Apple sign-in, whose entitlement
+    /// free SideStore signing cannot provision. User-created iOS
+    /// OAuth Client ID (not a secret) in UserDefaults; tokens and
+    /// the Google user id in Keychain; name/email/picture in
+    /// UserDefaults. No server, no cloud sync — see
+    /// GoogleSignInService.
+    @Published var googleClientId: String = "" {
+        didSet { UserDefaults.standard.set(googleClientId, forKey: Self.googleClientIdKey) }
+    }
+    @Published private(set) var googleSignedIn: Bool = false
+    @Published private(set) var googleDisplayName: String?
+    @Published private(set) var googleEmail: String?
+    @Published private(set) var googlePictureURLString: String?
+    @Published private(set) var googleSigningIn: Bool = false
+    @Published var googleMessage: String?
+    private let googleSignInService = GoogleSignInService()
+
+    var hasGoogleClientId: Bool {
+        !googleClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     // MARK: Profile (Anitr 3.1)
     /// Editable username, stored locally. Apple name fills it on
     /// sign-in only when it is still empty.
@@ -207,6 +229,11 @@ final class Store: ObservableObject {
     var profileDisplayName: String {
         let username = profileUsername.trimmingCharacters(in: .whitespacesAndNewlines)
         if !username.isEmpty { return username }
+        if let googleDisplayName, !googleDisplayName.isEmpty { return googleDisplayName }
+        if let googleEmail, let prefix = googleEmail.split(separator: "@").first,
+           !prefix.isEmpty {
+            return String(prefix)
+        }
         if let appleDisplayName, !appleDisplayName.isEmpty { return appleDisplayName }
         if let appleEmail, let prefix = appleEmail.split(separator: "@").first,
            !prefix.isEmpty {
@@ -291,6 +318,14 @@ final class Store: ObservableObject {
     private static let traktRefreshTokenAccount = "traktRefreshToken"
     private static let traktTokenExpiryAccount = "traktTokenExpiry"
     private static let dismissedConflictsKey = "dismissedProgressConflictsV1"
+    private static let googleClientIdKey = "googleClientIdV1"
+    private static let googleUserIdAccount = "googleUserID"
+    private static let googleAccessTokenAccount = "googleAccessToken"
+    private static let googleRefreshTokenAccount = "googleRefreshToken"
+    private static let googleTokenExpiryAccount = "googleTokenExpiry"
+    private static let googleNameKey = "googleDisplayNameV1"
+    private static let googleEmailKey = "googleEmailV1"
+    private static let googlePictureKey = "googlePictureURLV1"
     private static let appleUserIdAccount = "appleUserID"
     private static let appleNameKey = "appleDisplayNameV1"
     private static let appleEmailKey = "appleEmailV1"
@@ -363,6 +398,12 @@ final class Store: ObservableObject {
         }
         traktClientId = UserDefaults.standard.string(forKey: Self.traktClientIdKey) ?? ""
         traktConnected = Keychain.load(account: Self.traktTokenAccount) != nil
+        googleClientId = UserDefaults.standard.string(forKey: Self.googleClientIdKey) ?? ""
+        googleSignedIn = Keychain.load(account: Self.googleUserIdAccount) != nil
+            && Keychain.load(account: Self.googleAccessTokenAccount) != nil
+        googleDisplayName = UserDefaults.standard.string(forKey: Self.googleNameKey)
+        googleEmail = UserDefaults.standard.string(forKey: Self.googleEmailKey)
+        googlePictureURLString = UserDefaults.standard.string(forKey: Self.googlePictureKey)
         appleSignedIn = Keychain.load(account: Self.appleUserIdAccount) != nil
         appleDisplayName = UserDefaults.standard.string(forKey: Self.appleNameKey)
         appleEmail = UserDefaults.standard.string(forKey: Self.appleEmailKey)
@@ -484,6 +525,132 @@ final class Store: ObservableObject {
         }
     }
 
+    // MARK: - Sign in with Google (local identity)
+
+    /// Authorization code + PKCE through Google's official page;
+    /// the app never sees the password. On success the profile
+    /// (name/email/picture) fills the local profile.
+    func signInWithGoogle() async {
+        guard !googleSigningIn else { return }
+        googleMessage = nil
+        guard hasGoogleClientId else {
+            googleMessage = GoogleSignInError.missingClientId.errorDescription
+            return
+        }
+        googleSigningIn = true
+        defer { googleSigningIn = false }
+        do {
+            let result = try await googleSignInService.signIn(clientId: googleClientId)
+            saveGoogleTokens(result.tokens)
+            applyGoogleIdentity(result.identity)
+            googleMessage = "تم تسجيل الدخول بـ Google. هذي هوية محلية على جهازك فقط: ما فيه خادم Anitr ولا مزامنة سحابية، وقائمتك ومفضلتك تبقى على جهازك."
+        } catch {
+            googleMessage = (error as? LocalizedError)?.errorDescription
+                ?? "تعذّر تسجيل الدخول بـ Google. أكمل كضيف، قائمتك ما تتأثر."
+        }
+    }
+
+    /// Refreshes the Google profile when the app opens: renews
+    /// the access token first when it expired (or is about to),
+    /// then re-reads userinfo. A revoked grant clears the local
+    /// identity with a clear message; a network failure keeps it.
+    func refreshGoogleProfile() async {
+        guard googleSignedIn else { return }
+        guard hasGoogleClientId else { return }
+        do {
+            let accessToken = try await validGoogleAccessToken()
+            let identity = try await googleSignInService.fetchUserInfo(
+                accessToken: accessToken)
+            applyGoogleIdentity(identity)
+        } catch let error as GoogleSignInError {
+            if case .network = error { return }
+            signOutGoogle(revoke: false)
+            googleMessage = "تسجيل دخول Google ما عاد صالح، فمسحنا الهوية المحلية. قائمتك ما تأثرت وتقدر تسجّل من جديد أو تكمل كضيف."
+        } catch {
+            // Unknown failure: keep the local identity.
+        }
+    }
+
+    private func validGoogleAccessToken() async throws -> String {
+        let expiry = Keychain.load(account: Self.googleTokenExpiryAccount)
+            .flatMap(Double.init)
+            .map { Date(timeIntervalSince1970: $0) }
+        if let token = Keychain.load(account: Self.googleAccessTokenAccount),
+           let expiry, expiry.timeIntervalSinceNow > 300 {
+            return token
+        }
+        guard let refreshToken = Keychain.load(account: Self.googleRefreshTokenAccount) else {
+            if let token = Keychain.load(account: Self.googleAccessTokenAccount) {
+                return token
+            }
+            throw GoogleSignInError.invalidCallback
+        }
+        let tokens = try await googleSignInService.refresh(
+            clientId: googleClientId, refreshToken: refreshToken)
+        saveGoogleTokens(tokens)
+        return tokens.accessToken
+    }
+
+    private func saveGoogleTokens(_ tokens: GoogleTokens) {
+        Keychain.save(tokens.accessToken, account: Self.googleAccessTokenAccount)
+        // Google does not always return a new refresh token;
+        // never overwrite the stored one with an absent value.
+        if let refreshToken = tokens.refreshToken, !refreshToken.isEmpty {
+            Keychain.save(refreshToken, account: Self.googleRefreshTokenAccount)
+        }
+        if let expiresAt = tokens.expiresAt {
+            Keychain.save(
+                String(expiresAt.timeIntervalSince1970),
+                account: Self.googleTokenExpiryAccount)
+        }
+    }
+
+    private func applyGoogleIdentity(_ identity: GoogleIdentity) {
+        Keychain.save(identity.userID, account: Self.googleUserIdAccount)
+        if let name = identity.name {
+            googleDisplayName = name
+            UserDefaults.standard.set(name, forKey: Self.googleNameKey)
+        }
+        if let email = identity.email {
+            googleEmail = email
+            UserDefaults.standard.set(email, forKey: Self.googleEmailKey)
+        }
+        if let picture = identity.pictureURLString {
+            googlePictureURLString = picture
+            UserDefaults.standard.set(picture, forKey: Self.googlePictureKey)
+        }
+        googleSignedIn = true
+        if profileUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let name = identity.name {
+            profileUsername = name
+        }
+        profileImageRevision += 1
+    }
+
+    /// Signs out: best-effort token revocation at Google, then
+    /// clears the local identity and tokens. The Client ID, the
+    /// list, favorites and every other connection stay untouched.
+    func signOutGoogle(revoke: Bool = true) {
+        let tokenToRevoke = Keychain.load(account: Self.googleRefreshTokenAccount)
+            ?? Keychain.load(account: Self.googleAccessTokenAccount)
+        Keychain.delete(account: Self.googleUserIdAccount)
+        Keychain.delete(account: Self.googleAccessTokenAccount)
+        Keychain.delete(account: Self.googleRefreshTokenAccount)
+        Keychain.delete(account: Self.googleTokenExpiryAccount)
+        UserDefaults.standard.removeObject(forKey: Self.googleNameKey)
+        UserDefaults.standard.removeObject(forKey: Self.googleEmailKey)
+        UserDefaults.standard.removeObject(forKey: Self.googlePictureKey)
+        googleSignedIn = false
+        googleDisplayName = nil
+        googleEmail = nil
+        googlePictureURLString = nil
+        profileImageRevision += 1
+        googleMessage = "تم تسجيل الخروج من Google محليًا. قائمتك وتقدمك ما تغيّروا."
+        if revoke, let tokenToRevoke {
+            Task { await googleSignInService.revoke(token: tokenToRevoke) }
+        }
+    }
+
     // MARK: - Profile images (avatar + banner)
 
     private static var profileAvatarFileURL: URL {
@@ -509,7 +676,12 @@ final class Store: ObservableObject {
     }
 
     var profileAvatarRemoteURL: URL? {
-        profileAvatarURLString.flatMap(URL.init(string:))
+        // A work image the user chose wins; otherwise the Google
+        // account picture shows when signed in with Google.
+        if let chosen = profileAvatarURLString.flatMap(URL.init(string:)) {
+            return chosen
+        }
+        return googlePictureURLString.flatMap(URL.init(string:))
     }
 
     var profileBannerRemoteURL: URL? {

@@ -235,6 +235,7 @@ struct ProfileView: View {
                 achievementsSection
                 favoritesSection
                 moreSection
+                googleSection
                 appleSection
             }
             .padding(.bottom, 28)
@@ -314,10 +315,11 @@ struct ProfileView: View {
                 Text(store.profileDisplayName)
                     .font(.title.bold())
                     .lineLimit(1)
-                if store.appleSignedIn {
+                if store.googleSignedIn || store.appleSignedIn {
                     Image(systemName: "checkmark.seal.fill")
                         .foregroundColor(Color.accentColor)
-                        .accessibilityLabel("مسجّل بـ Apple")
+                        .accessibilityLabel(store.googleSignedIn
+                                          ? "مسجّل بـ Google" : "مسجّل بـ Apple")
                 }
             }
             if !store.profileUsername.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -335,7 +337,9 @@ struct ProfileView: View {
             }
             .font(.footnote)
             .foregroundColor(.secondary)
-            Text(store.appleSignedIn
+            Text(store.googleSignedIn
+                 ? "مسجّل بـ Google • هوية محلية على جهازك"
+                 : store.appleSignedIn
                  ? "مسجّل بـ Apple • هوية محلية على جهازك"
                  : "ضيف • كل بياناتك على جهازك")
                 .font(.caption.bold())
@@ -699,7 +703,19 @@ struct ProfileView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: Apple
+    // MARK: Google + Apple
+
+    private var googleSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("حساب Google", systemImage: "person.crop.circle.badge.checkmark")
+                .font(.title3.bold())
+            GoogleSignInSection()
+        }
+        .padding(16)
+        .background(Color.secondary.opacity(0.08))
+        .cornerRadius(18)
+        .padding(.horizontal, 16)
+    }
 
     private var appleSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -752,7 +768,10 @@ private struct EditProfileView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
-            Section("حساب Apple") {
+            Section("حساب Google") {
+                GoogleSignInSection()
+            }
+            Section("حساب Apple (خيار ثانوي)") {
                 AppleSignInSection()
             }
         }
@@ -777,7 +796,7 @@ private struct EditProfileView: View {
         store.profileUsername = trimmed
         usernameDraft = trimmed
         savedMessage = trimmed.isEmpty
-            ? "مسحنا اليوزرنيم، بيظهر اسم Apple أو «ضيف»."
+            ? "مسحنا اليوزرنيم، بيظهر اسم Google أو Apple أو «ضيف»."
             : "انحفظ اليوزرنيم «\(trimmed)»."
     }
 }

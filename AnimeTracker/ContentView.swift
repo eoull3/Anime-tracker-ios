@@ -59,6 +59,7 @@ struct ContentView: View {
             store.refreshAppleCredentialState()
             store.syncStremioIfConnected()
             Task {
+                await store.refreshGoogleProfile()
                 await store.refreshNotificationStatus()
                 // Rebuilds notifications, which also resets the
                 // day-6 signing-renewal reminder.
