@@ -54,6 +54,15 @@ struct FullListView: View {
     @State private var filter: ListFilter = .all
     @State private var sort: ListSort = .recent
     @State private var showingDiscover = false
+    @State private var showingRandomPick = false
+
+    /// Works the random picker can offer: planned or paused and
+    /// not already finished (Nexep 4.1).
+    private var randomPickCandidates: [AnimeEntry] {
+        store.visibleEntries.filter {
+            ($0.status == .plan || $0.status == .paused) && !$0.isFinished
+        }
+    }
 
     private var isDefaultView: Bool {
         filter == .all && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -141,6 +150,11 @@ struct FullListView: View {
         .searchable(text: $searchText, prompt: "ابحث في قائمتك")
         .sheet(isPresented: $showingDiscover) {
             DiscoverView(onOpenSettings: onOpenSettings)
+        }
+        .sheet(isPresented: $showingRandomPick) {
+            RandomPickView(candidates: randomPickCandidates) { entry in
+                store.setStatusManually(entry, status: .watching)
+            }
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -246,6 +260,10 @@ struct FullListView: View {
                     }
 
                     filterChips
+
+                    if !randomPickCandidates.isEmpty {
+                        randomPickBanner
+                    }
                 }
                 .padding(.vertical, 6)
             }
@@ -302,6 +320,40 @@ struct FullListView: View {
             .foregroundColor(.primary)
             .textCase(nil)
             .padding(.top, 10)
+    }
+
+    // MARK: - Random pick (Nexep 4.1)
+
+    private var randomPickBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "dice.fill")
+                .font(.title2)
+                .foregroundColor(Color.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("محتار وش تشاهد؟")
+                    .font(.subheadline.bold())
+                Text("نختار لك واحدًا من مخططك ومتوقفك (\(randomPickCandidates.count)).")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+            Button {
+                showingRandomPick = true
+            } label: {
+                Text("اختر لي")
+                    .font(.subheadline.bold())
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .background(Color.accentColor)
+                    .foregroundColor(.white)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("اختر لي أنمي عشوائيًا من قائمتي")
+        }
+        .padding(14)
+        .background(Color.accentColor.opacity(0.12))
+        .cornerRadius(16)
     }
 
     // MARK: - Filters
@@ -667,5 +719,147 @@ private struct EntryRow: View {
         .padding(12)
         .background(Color.secondary.opacity(0.10))
         .cornerRadius(16)
+    }
+}
+
+// MARK: - Random pick sheet (Nexep 4.1)
+
+/// «اختر لي أنمي»: offers one planned/paused work at random,
+/// can re-roll without repeating the current pick, and starts
+/// watching the chosen work (manual status, so sync keeps it).
+private struct RandomPickView: View {
+    let candidates: [AnimeEntry]
+    var onStart: (AnimeEntry) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var pick: AnimeEntry?
+    @State private var rollCount = 0
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 18) {
+                    if let pick {
+                        PosterView(entry: pick, width: 190, height: 270)
+                            .shadow(color: .black.opacity(0.25), radius: 14, y: 8)
+                            .id(pick.id)
+                            .transition(.scale(scale: 0.92).combined(with: .opacity))
+
+                        VStack(spacing: 8) {
+                            Text(pick.title)
+                                .font(.title3.bold())
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            HStack(spacing: 8) {
+                                Text(pick.status.shortLabel)
+                                    .font(.caption.bold())
+                                    .foregroundColor(pick.status.color)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(pick.status.color.opacity(0.16))
+                                    .clipShape(Capsule())
+                                if pick.totalEpisodes > 0 {
+                                    Label("\(pick.totalEpisodes) حلقة",
+                                          systemImage: "play.rectangle.fill")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                                if pick.watchedEpisodes > 0 {
+                                    Text("شاهدت \(pick.watchedEpisodes)")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+
+                            if !pick.genres.isEmpty {
+                                Text(pick.genres.prefix(4).joined(separator: " • "))
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .multilineTextAlignment(.center)
+                            }
+
+                            if !pick.overview.isEmpty {
+                                Text(pick.overview)
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(4)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(.horizontal, 24)
+
+                        VStack(spacing: 12) {
+                            Button {
+                                onStart(pick)
+                                dismiss()
+                            } label: {
+                                Label(pick.watchedEpisodes > 0
+                                      ? "كمّل من الحلقة \(pick.watchedEpisodes + 1)"
+                                      : "ابدأ المشاهدة",
+                                      systemImage: "play.fill")
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 14)
+                                    .background(Color.accentColor)
+                                    .foregroundColor(.white)
+                                    .cornerRadius(14)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                roll()
+                            } label: {
+                                Label("اختر غيره", systemImage: "dice.fill")
+                                    .font(.subheadline.bold())
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(Color.secondary.opacity(0.16))
+                                    .foregroundColor(.primary)
+                                    .cornerRadius(14)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(candidates.count < 2)
+                            .opacity(candidates.count < 2 ? 0.45 : 1)
+                        }
+                        .padding(.horizontal, 24)
+                    } else {
+                        VStack(spacing: 14) {
+                            Image(systemName: "dice.fill")
+                                .font(.system(size: 52))
+                                .foregroundColor(Color.accentColor)
+                            Text("ما عندك أعمال مخططة أو متوقفة للاختيار منها.")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(32)
+                    }
+                }
+                .padding(.vertical, 24)
+                .frame(maxWidth: .infinity)
+            }
+            .navigationTitle("اختر لي أنمي")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("إغلاق") { dismiss() }
+                }
+            }
+            .onAppear {
+                if pick == nil { pick = candidates.randomElement() }
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    private func roll() {
+        let others = candidates.filter { $0.id != pick?.id }
+        guard let next = others.randomElement() else { return }
+        rollCount += 1
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+            pick = next
+        }
     }
 }
