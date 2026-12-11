@@ -43,7 +43,7 @@ struct NewsService {
     /// One feed failing does not hide the other; throws only when
     /// both fail and there is no cache.
     func fetchNews(forceRefresh: Bool = false) async throws -> [NewsItem] {
-        let cacheKey = "news:feeds:v2"
+        let cacheKey = "news:feeds:v3"
         if !forceRefresh,
            let cached = await MetadataCache.shared.data(forKey: cacheKey),
            !cached.isEmpty,
@@ -80,11 +80,14 @@ struct NewsService {
             .filter { seen.insert($0.link).inserted }
         // Fill missing images from the article's og:image.
         await withTaskGroup(of: (Int, String?).self) { group in
-            for (i, item) in merged.enumerated().prefix(30) where item.imageURL == nil {
+            for (i, item) in merged.enumerated().prefix(60) where item.imageURL == nil {
                 group.addTask { (i, await Self.ogImage(for: item.link)) }
             }
             for await (i, img) in group { merged[i].imageURL = img }
         }
+        // Only news with an image (if none loaded, keep everything).
+        let withImages = merged.filter { $0.imageURL != nil }
+        if !withImages.isEmpty { merged = withImages }
         if let data = try? JSONEncoder().encode(merged) {
             await MetadataCache.shared.store(
                 data, forKey: cacheKey, ttl: 30 * 60)
@@ -103,7 +106,9 @@ struct NewsService {
             throw NSError(domain: "NexepNews", code: http.statusCode)
         }
         let parser = RSSParser(source: feed.source)
-        return parser.parse(data).filter(Self.isNotSpanish)
+        return parser.parse(data)
+            .filter(Self.isNotSpanish)
+            .filter(Self.isAnime)
     }
 
     /// Drops items that are most likely Spanish.
@@ -111,6 +116,16 @@ struct NewsService {
         let r = NLLanguageRecognizer()
         r.processString(item.title + ". " + item.summary)
         return (r.languageHypotheses(withMaximum: 3)[.spanish] ?? 0) < 0.5
+    }
+
+    /// Keeps anime news only (drops manga/games/music/live-action).
+    static func isAnime(_ item: NewsItem) -> Bool {
+        if item.source == "Crunchyroll News" { return true }
+        let cat = (item.category ?? "").lowercased()
+        if cat.contains("anime") { return true }
+        let blocked = ["manga", "game", "music", "live-action", "live action", "novel"]
+        if blocked.contains(where: { cat.contains($0) }) { return false }
+        return (item.title + " " + item.summary).lowercased().contains("anime")
     }
 
     /// Reads the og:image meta tag from the article page.
