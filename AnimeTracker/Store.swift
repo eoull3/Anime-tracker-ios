@@ -29,11 +29,21 @@ final class Store: ObservableObject {
 
     @Published private(set) var anilistConnected: Bool = false
     @Published private(set) var anilistSyncing: Bool = false
+    @Published private(set) var anilistLoggingIn: Bool = false
     @Published var anilistMessage: String?
+    /// AniList OAuth client id. Not a secret; kept in UserDefaults.
+    @Published var anilistClientId: String = "" {
+        didSet { UserDefaults.standard.set(anilistClientId, forKey: Self.anilistClientIdKey) }
+    }
 
     @Published private(set) var malConnected: Bool = false
     @Published private(set) var malSyncing: Bool = false
+    @Published private(set) var malLoggingIn: Bool = false
     @Published var malMessage: String?
+    /// MyAnimeList OAuth client id. Not a secret; kept in UserDefaults.
+    @Published var malClientId: String = "" {
+        didSet { UserDefaults.standard.set(malClientId, forKey: Self.malClientIdKey) }
+    }
 
     @Published private(set) var notificationsAuthorized: Bool = false
 
@@ -41,11 +51,16 @@ final class Store: ObservableObject {
     private static let stremioAuthAccount = "stremioAuthKey"
     private static let anilistTokenAccount = "anilistAccessToken"
     private static let malTokenAccount = "malAccessToken"
+    private static let malRefreshTokenAccount = "malRefreshToken"
+    private static let malTokenExpiryAccount = "malTokenExpiry"
+    private static let anilistClientIdKey = "anilistClientId"
+    private static let malClientIdKey = "malClientId"
     private static let lastSyncDateKey = "lastStremioSyncDate"
 
     private let tmdbService = TMDBService()
     private let stremioService = StremioService()
     private let externalSyncService = ExternalSyncService()
+    private let oauthService = OAuthService()
 
     init() {
         entries = Self.loadEntries()
@@ -56,6 +71,8 @@ final class Store: ObservableObject {
         stremioConnected = Keychain.load(account: Self.stremioAuthAccount) != nil
         anilistConnected = Keychain.load(account: Self.anilistTokenAccount) != nil
         malConnected = Keychain.load(account: Self.malTokenAccount) != nil
+        anilistClientId = UserDefaults.standard.string(forKey: Self.anilistClientIdKey) ?? ""
+        malClientId = UserDefaults.standard.string(forKey: Self.malClientIdKey) ?? ""
         let storedDate = UserDefaults.standard.double(forKey: Self.lastSyncDateKey)
         lastSyncDate = storedDate > 0 ? Date(timeIntervalSince1970: storedDate) : nil
         Task { await refreshNotificationStatus() }
@@ -575,8 +592,36 @@ final class Store: ObservableObject {
         anilistMessage = "تم فصل حساب AniList."
     }
 
+    /// In-app AniList login (implicit grant through the anitr://
+    /// scheme). The token lands in the Keychain; no password or
+    /// manual token pasting involved.
+    func loginAniList() async {
+        guard !anilistLoggingIn else { return }
+        anilistClientId = anilistClientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !anilistClientId.isEmpty else {
+            anilistMessage = "أدخل Client ID الخاص بـ AniList أولًا."
+            return
+        }
+        anilistLoggingIn = true
+        anilistMessage = "جارٍ تسجيل الدخول إلى AniList…"
+        defer { anilistLoggingIn = false }
+        do {
+            let token = try await oauthService.loginAniList(clientId: anilistClientId)
+            saveAniListToken(token)
+            anilistMessage = "تم تسجيل الدخول إلى AniList بنجاح. اضغط مزامنة لرفع قائمتك."
+        } catch let error as OAuthError {
+            anilistMessage = error.errorDescription
+        } catch {
+            anilistMessage = "تعذّر تسجيل الدخول إلى AniList. حاول مرة أخرى."
+        }
+    }
+
     func saveMALToken(_ token: String) {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A manually pasted token has no refresh token or known
+        // expiry, so drop any left over from an OAuth login.
+        Keychain.delete(account: Self.malRefreshTokenAccount)
+        Keychain.delete(account: Self.malTokenExpiryAccount)
         if trimmed.isEmpty {
             Keychain.delete(account: Self.malTokenAccount)
             malConnected = false
@@ -586,10 +631,89 @@ final class Store: ObservableObject {
         }
     }
 
+    private func saveMALTokens(_ tokens: MALTokens) {
+        Keychain.save(tokens.accessToken, account: Self.malTokenAccount)
+        if let refreshToken = tokens.refreshToken, !refreshToken.isEmpty {
+            Keychain.save(refreshToken, account: Self.malRefreshTokenAccount)
+        } else {
+            Keychain.delete(account: Self.malRefreshTokenAccount)
+        }
+        if let expiresAt = tokens.expiresAt {
+            Keychain.save(String(expiresAt.timeIntervalSince1970), account: Self.malTokenExpiryAccount)
+        } else {
+            Keychain.delete(account: Self.malTokenExpiryAccount)
+        }
+        malConnected = true
+    }
+
     func disconnectMAL() {
         Keychain.delete(account: Self.malTokenAccount)
+        Keychain.delete(account: Self.malRefreshTokenAccount)
+        Keychain.delete(account: Self.malTokenExpiryAccount)
         malConnected = false
         malMessage = "تم فصل حساب MyAnimeList."
+    }
+
+    /// In-app MyAnimeList login (authorization code + plain PKCE,
+    /// no client secret). Access/refresh tokens and expiry land in
+    /// the Keychain and are refreshed automatically before sync.
+    func loginMyAnimeList() async {
+        guard !malLoggingIn else { return }
+        malClientId = malClientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !malClientId.isEmpty else {
+            malMessage = "أدخل Client ID الخاص بـ MyAnimeList أولًا."
+            return
+        }
+        malLoggingIn = true
+        malMessage = "جارٍ تسجيل الدخول إلى MyAnimeList…"
+        defer { malLoggingIn = false }
+        do {
+            let tokens = try await oauthService.loginMyAnimeList(clientId: malClientId)
+            saveMALTokens(tokens)
+            malMessage = "تم تسجيل الدخول إلى MyAnimeList بنجاح. اضغط مزامنة لرفع قائمتك."
+        } catch let error as OAuthError {
+            malMessage = error.errorDescription
+        } catch {
+            malMessage = "تعذّر تسجيل الدخول إلى MyAnimeList. حاول مرة أخرى."
+        }
+    }
+
+    /// Returns a usable MAL access token, refreshing it first when
+    /// it has expired or is about to. Sets `malMessage` and returns
+    /// nil when the user needs to log in again.
+    private func freshMALToken() async -> String? {
+        guard let token = Keychain.load(account: Self.malTokenAccount) else {
+            malConnected = false
+            malMessage = "سجّل الدخول إلى MyAnimeList أولًا."
+            return nil
+        }
+        let expiry = Double(Keychain.load(account: Self.malTokenExpiryAccount) ?? "") ?? 0
+        // Unknown expiry (manually pasted token): use it as-is.
+        guard expiry > 0, expiry <= Date().addingTimeInterval(300).timeIntervalSince1970 else {
+            return token
+        }
+        guard let refreshToken = Keychain.load(account: Self.malRefreshTokenAccount),
+              !malClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            malMessage = "انتهت جلسة MyAnimeList. سجّل الدخول من جديد."
+            return nil
+        }
+        do {
+            let tokens = try await oauthService.refreshMyAnimeList(
+                clientId: malClientId,
+                refreshToken: refreshToken
+            )
+            // MAL may rotate the refresh token; keep the old one if
+            // the response did not include a new one.
+            saveMALTokens(MALTokens(
+                accessToken: tokens.accessToken,
+                refreshToken: tokens.refreshToken ?? refreshToken,
+                expiresAt: tokens.expiresAt
+            ))
+            return tokens.accessToken
+        } catch {
+            malMessage = "انتهت جلسة MyAnimeList وتعذّر تجديدها. سجّل الدخول من جديد."
+            return nil
+        }
     }
 
     // MARK: - AniList / MyAnimeList sync
@@ -600,7 +724,7 @@ final class Store: ObservableObject {
         guard !anilistSyncing else { return }
         guard let token = Keychain.load(account: Self.anilistTokenAccount) else {
             anilistConnected = false
-            anilistMessage = "اربط حساب AniList بالتوكن أولًا."
+            anilistMessage = "سجّل الدخول إلى AniList أولًا."
             return
         }
         anilistSyncing = true
@@ -615,11 +739,7 @@ final class Store: ObservableObject {
     /// MyAnimeList. Newly found MAL ids are stored on the entries.
     func syncMyAnimeList() async {
         guard !malSyncing else { return }
-        guard let token = Keychain.load(account: Self.malTokenAccount) else {
-            malConnected = false
-            malMessage = "اربط حساب MyAnimeList بالتوكن أولًا."
-            return
-        }
+        guard let token = await freshMALToken() else { return }
         malSyncing = true
         defer { malSyncing = false }
 

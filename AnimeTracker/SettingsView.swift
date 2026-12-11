@@ -14,6 +14,8 @@ struct SettingsView: View {
 
     @State private var anilistTokenInput = ""
     @State private var malTokenInput = ""
+    @State private var showAniListManualToken = false
+    @State private var showMALManualToken = false
 
     private let stremioService = StremioService()
 
@@ -22,8 +24,8 @@ struct SettingsView: View {
             Form {
                 tmdbSection
                 stremioSection
-                anilistSection
                 malSection
+                anilistSection
                 notificationsSection
                 aboutSection
             }
@@ -311,25 +313,55 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity)
                 }
             } else {
-                SecureField("Access Token الخاص بـ AniList", text: $anilistTokenInput)
+                Text("١. من anilist.co/settings/developer أنشئ عميلًا جديدًا (Create New Client) وسمّه Anitr.\n٢. في خانة Redirect URL اكتب: anitr://oauth/anilist\n٣. انسخ رقم Client ID والصقه هنا، ثم اضغط تسجيل الدخول ووافق في صفحة AniList.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+
+                TextField("Client ID الخاص بـ AniList", text: $store.anilistClientId)
+                    .keyboardType(.numberPad)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled(true)
                     .environment(\.layoutDirection, .leftToRight)
+
                 Button {
-                    store.saveAniListToken(anilistTokenInput)
-                    anilistTokenInput = ""
-                    store.anilistMessage = store.anilistConnected
-                        ? "حُفظ التوكن على جهازك. اضغط مزامنة لرفع قائمتك."
-                        : "أدخل التوكن أولًا."
+                    Task { await store.loginAniList() }
                 } label: {
-                    Label("حفظ التوكن وربط AniList", systemImage: "link")
-                        .font(.headline)
+                    if store.anilistLoggingIn {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("جارٍ تسجيل الدخول…")
+                        }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
+                    } else {
+                        Label("تسجيل الدخول إلى AniList", systemImage: "person.crop.circle.badge.checkmark")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.purple)
-                .disabled(anilistTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(store.anilistLoggingIn
+                    || store.anilistClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                DisclosureGroup("عندي توكن جاهز (احتياطي)", isExpanded: $showAniListManualToken) {
+                    SecureField("Access Token الخاص بـ AniList", text: $anilistTokenInput)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                        .environment(\.layoutDirection, .leftToRight)
+                    Button {
+                        store.saveAniListToken(anilistTokenInput)
+                        anilistTokenInput = ""
+                        store.anilistMessage = store.anilistConnected
+                            ? "حُفظ التوكن على جهازك. اضغط مزامنة لرفع قائمتك."
+                            : "أدخل التوكن أولًا."
+                    } label: {
+                        Label("حفظ التوكن وربط AniList", systemImage: "link")
+                    }
+                    .disabled(anilistTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .font(.footnote)
             }
 
             if let message = store.anilistMessage {
@@ -340,7 +372,7 @@ struct SettingsView: View {
         } header: {
             Text("AniList")
         } footer: {
-            Text("للحصول على التوكن: سجّل دخولك في anilist.co، ثم افتح anilist.co/api/v2/oauth/authorize?client_id=... بعد إنشاء تطبيق API من إعدادات حسابك (Settings ثم Developer)، أو استخدم أداة توليد توكن شخصي. الصق Access Token هنا؛ يُحفظ في Keychain ويُستخدم لرفع تقدمك وحالتك وتقييمك فقط.")
+            Text("تسجيل الدخول يتم داخل التطبيق عبر صفحة AniList الرسمية، ولا يصل التطبيق إلى كلمة مرورك. التوكن يُحفظ في Keychain ويُستخدم لرفع تقدمك وحالتك وتقييمك فقط.")
         }
     }
 
@@ -380,25 +412,54 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity)
                 }
             } else {
-                SecureField("Access Token الخاص بـ MyAnimeList", text: $malTokenInput)
+                Text("١. من myanimelist.net/apiconfig أنشئ تطبيقًا جديدًا (Create ID) وسمّه Anitr.\n٢. اختر App Type: Other، وفي خانة App Redirect URL اكتب: anitr://oauth/mal\n٣. انسخ Client ID والصقه هنا، ثم اضغط تسجيل الدخول ووافق في صفحة MyAnimeList.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+
+                TextField("Client ID الخاص بـ MyAnimeList", text: $store.malClientId)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled(true)
                     .environment(\.layoutDirection, .leftToRight)
+
                 Button {
-                    store.saveMALToken(malTokenInput)
-                    malTokenInput = ""
-                    store.malMessage = store.malConnected
-                        ? "حُفظ التوكن على جهازك. اضغط مزامنة لرفع قائمتك."
-                        : "أدخل التوكن أولًا."
+                    Task { await store.loginMyAnimeList() }
                 } label: {
-                    Label("حفظ التوكن وربط MyAnimeList", systemImage: "link")
-                        .font(.headline)
+                    if store.malLoggingIn {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("جارٍ تسجيل الدخول…")
+                        }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
+                    } else {
+                        Label("تسجيل الدخول إلى MyAnimeList", systemImage: "person.crop.circle.badge.checkmark")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.purple)
-                .disabled(malTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(store.malLoggingIn
+                    || store.malClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                DisclosureGroup("عندي توكن جاهز (احتياطي)", isExpanded: $showMALManualToken) {
+                    SecureField("Access Token الخاص بـ MyAnimeList", text: $malTokenInput)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                        .environment(\.layoutDirection, .leftToRight)
+                    Button {
+                        store.saveMALToken(malTokenInput)
+                        malTokenInput = ""
+                        store.malMessage = store.malConnected
+                            ? "حُفظ التوكن على جهازك. اضغط مزامنة لرفع قائمتك."
+                            : "أدخل التوكن أولًا."
+                    } label: {
+                        Label("حفظ التوكن وربط MyAnimeList", systemImage: "link")
+                    }
+                    .disabled(malTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .font(.footnote)
             }
 
             if let message = store.malMessage {
@@ -409,7 +470,7 @@ struct SettingsView: View {
         } header: {
             Text("MyAnimeList")
         } footer: {
-            Text("للحصول على التوكن: من حسابك في myanimelist.net افتح Account Settings ثم API وأنشئ تطبيقًا، ثم أكمل تدفق OAuth للحصول على Access Token والصقه هنا. يُحفظ في Keychain ويُستخدم لرفع تقدمك وحالتك وتقييمك فقط. انتبه: توكن MAL ينتهي بعد فترة ويحتاج تجديدًا.")
+            Text("تسجيل الدخول يتم داخل التطبيق عبر صفحة MyAnimeList الرسمية، ولا يصل التطبيق إلى كلمة مرورك. التوكنات تُحفظ في Keychain وتُجدّد تلقائيًا عند انتهائها، وتُستخدم لرفع تقدمك وحالتك وتقييمك فقط.")
         }
     }
 
@@ -453,7 +514,7 @@ struct SettingsView: View {
             HStack {
                 Text("Anitr")
                 Spacer()
-                Text("الإصدار 2.0")
+                Text("الإصدار 2.1")
                     .foregroundColor(.secondary)
             }
             Text("قائمتك ومفاتيحك محفوظة على جهازك فقط.")

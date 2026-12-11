@@ -24,6 +24,7 @@
 		A100000000000000000000D5 /* StatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000071 /* StatsView.swift */; };
 		A100000000000000000000D6 /* FriendsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000072 /* FriendsView.swift */; };
 		A100000000000000000000D7 /* MatchCorrectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000073 /* MatchCorrectionView.swift */; };
+		A100000000000000000000D8 /* OAuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000074 /* OAuthService.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -45,6 +46,8 @@
 		A10000000000000000000071 /* StatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsView.swift; sourceTree = "<group>"; };
 		A10000000000000000000072 /* FriendsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendsView.swift; sourceTree = "<group>"; };
 		A10000000000000000000073 /* MatchCorrectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MatchCorrectionView.swift; sourceTree = "<group>"; };
+		A10000000000000000000074 /* OAuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OAuthService.swift; sourceTree = "<group>"; };
+		A10000000000000000000075 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -85,6 +88,8 @@
 				A10000000000000000000071 /* StatsView.swift */,
 				A10000000000000000000072 /* FriendsView.swift */,
 				A10000000000000000000073 /* MatchCorrectionView.swift */,
+				A10000000000000000000074 /* OAuthService.swift */,
+				A10000000000000000000075 /* Info.plist */,
 				A10000000000000000000007 /* Assets.xcassets */,
 			);
 			path = AnimeTracker;
@@ -183,6 +188,7 @@
 				A100000000000000000000D5 /* StatsView.swift in Sources */,
 				A100000000000000000000D4 /* NotificationService.swift in Sources */,
 				A100000000000000000000D3 /* ExternalSyncService.swift in Sources */,
+				A100000000000000000000D8 /* OAuthService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -256,10 +262,11 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AnimeTracker/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Anitr";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -269,7 +276,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 2.0;
+				MARKETING_VERSION = 2.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ghazoul.animetracker;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -288,10 +295,11 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AnimeTracker/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Anitr";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -301,7 +309,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 2.0;
+				MARKETING_VERSION = 2.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ghazoul.animetracker;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
