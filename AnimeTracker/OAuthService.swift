@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 import UIKit
 
-/// Tokens returned by Trakt's OAuth token endpoint (Anitr 2.9).
+/// Tokens returned by Trakt's OAuth token endpoint (Nexep 2.9).
 struct TraktTokens {
     var accessToken: String
     var refreshToken: String?
@@ -215,13 +215,13 @@ final class OAuthService: NSObject {
     }
 
 
-    // MARK: - Trakt (Anitr 2.9)
+    // MARK: - Trakt (Nexep 2.9)
 
     /// Authorization code + PKCE (S256), no client secret, per
     /// Trakt's current developer docs (developer.trakt.tv/docs/
     /// pkce): the secret is deprecated for user sign-in and must
     /// never ship in a mobile app. Trakt recommends https
-    /// Universal Links over custom schemes; Anitr has no domain,
+    /// Universal Links over custom schemes; Nexep has no domain,
     /// so it uses `anitr://oauth/trakt` (register exactly this
     /// redirect URI in the user's Trakt API app) — PKCE still
     /// protects the code if another app intercepts the scheme.

@@ -32,7 +32,7 @@ enum WatchStatus: String, Codable, CaseIterable, Identifiable, Equatable {
     }
 }
 
-/// Work kind (Anitr 3.1): the app is no longer anime-only.
+/// Work kind (Nexep 3.1): the app is no longer anime-only.
 /// Stored in `AnimeEntry.mediaKind` as the raw value; nil/legacy
 /// entries are anime (see the migration in `AnimeEntry.init(from:)`).
 /// An anime film is `.anime` with `isFilmFormat == true`; `.movie`
@@ -79,7 +79,7 @@ struct SeasonInfo: Codable, Equatable, Identifiable {
     var episodeCount: Int
     var name: String?
     var airDate: String?
-    /// Season poster TMDB path (Anitr 2.9, optional for old JSON).
+    /// Season poster TMDB path (Nexep 2.9, optional for old JSON).
     var posterPath: String? = nil
 
     var id: Int { seasonNumber }
@@ -163,7 +163,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     var notes: String
     var genres: [String]
     var lastWatched: Date?
-    // MARK: Anitr 2.0 fields (all optional for backward-compatible JSON)
+    // MARK: Nexep 2.0 fields (all optional for backward-compatible JSON)
     var anilistId: Int?
     var malId: Int?
     var nextEpisodeNumber: Int?
@@ -172,7 +172,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     var lastEpisodeAirDate: Date?
     var episodeRuntimeMinutes: Int?
     var reminderSnoozedUntil: Date?
-    // MARK: Anitr 2.3 fields (all optional for backward-compatible JSON)
+    // MARK: Nexep 2.3 fields (all optional for backward-compatible JSON)
     /// Exact watched episode numbers (absolute numbering), sorted.
     /// Nil in pre-2.3 data: migrated to 1...watchedEpisodes on load.
     var watchedEpisodeNumbers: [Int]?
@@ -191,7 +191,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     var seasons: [SeasonInfo]?
     /// Cached per-season AniList/MAL ids from chain resolution.
     var externalSeasonMappings: [ExternalSeasonMapping]?
-    /// "anime" / "series" / "movie" (Anitr 3.1). Nil means anime:
+    /// "anime" / "series" / "movie" (Nexep 3.1). Nil means anime:
     /// every pre-3.1 entry is anime. Legacy pre-3.1 values were
     /// "series" (anime series) / "movie" (anime film) and are
     /// migrated on decode using `isFilmFormat` below.
@@ -211,13 +211,13 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     /// unchanged entries are skipped next time.
     var lastAniListUploadFingerprint: String?
     var lastMALUploadFingerprint: String?
-    // MARK: Anitr 2.4 fields (all optional for backward-compatible JSON)
+    // MARK: Nexep 2.4 fields (all optional for backward-compatible JSON)
     /// True when the user hid this entry from tracking: excluded
     /// from stale reminders, notifications, automatic Stremio /
     /// AniList / MAL sync and next-episode refresh. Progress is
     /// kept untouched; only the Stremio baseline/fingerprint move.
     var hiddenFromTracking: Bool?
-    /// Episodes the user explicitly un-watched by hand (Anitr 2.6).
+    /// Episodes the user explicitly un-watched by hand (Nexep 2.6).
     /// Stremio sync never re-adds these, even on a full resync, so
     /// a manual correction downwards survives every merge path.
     var manuallyRemovedEpisodeNumbers: [Int]?
@@ -226,10 +226,10 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     /// the most recently aired episode; filter by date for
     /// strictly-future episodes.
     var upcomingEpisodes: [UpcomingEpisode]?
-    /// Season-0 specials count (Anitr 2.7), kept apart from
+    /// Season-0 specials count (Nexep 2.7), kept apart from
     /// `seasons` so absolute numbering/mapping never shifts.
     var specialsEpisodeCount: Int?
-    /// Arabic title from TMDB ar-SA when it differs (Anitr 2.8).
+    /// Arabic title from TMDB ar-SA when it differs (Nexep 2.8).
     /// `title` holds the currently preferred display title;
     /// englishTitle/originalTitle/arabicTitle keep the variants
     /// so the title-language setting can switch without refetch.
@@ -387,7 +387,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         seasons = try container.decodeIfPresent([SeasonInfo].self, forKey: .seasons)
         externalSeasonMappings = try container.decodeIfPresent(
             [ExternalSeasonMapping].self, forKey: .externalSeasonMappings)
-        // Anitr 3.1 migration: pre-3.1 mediaKind meant format
+        // Nexep 3.1 migration: pre-3.1 mediaKind meant format
         // ("series" = anime series, "movie" = anime film) and
         // isFilmFormat did not exist. New entries always store
         // isFilmFormat for series/movie kinds, so a legacy value
@@ -456,7 +456,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         }
         // An englishTitle polluted with Arabic/Japanese (older
         // sync paths accepted any non-Japanese name) is not
-        // English and must not win in English mode (Anitr 3.0).
+        // English and must not win in English mode (Nexep 3.0).
         let storedEnglish = clean(englishTitle).flatMap {
             Self.looksJapanese($0) || Self.looksArabic($0) ? nil : $0
         }
@@ -477,7 +477,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
 
     /// Subtitle under the display title, or nil. In English mode
     /// a Japanese/Arabic original is never shown under an English
-    /// title (the user asked for English names, Anitr 3.0); in
+    /// title (the user asked for English names, Nexep 3.0); in
     /// Arabic/original mode the other variant may show.
     func displaySubtitle(language: String) -> String? {
         let main = preferredTitle(language: language)
@@ -742,7 +742,7 @@ struct SharedListExport: Codable {
     }
 }
 
-/// Full private backup (Anitr 2.4): entries plus the watch-event
+/// Full private backup (Nexep 2.4): entries plus the watch-event
 /// history. Unlike `SharedListExport` this keeps ratings, hidden
 /// flags and sync baselines, so it is for the user's own restore,
 /// not for sharing. `kind` distinguishes it from a shared list on
@@ -803,14 +803,14 @@ struct WidgetNextEpisodeSummary: Codable, Equatable {
     /// Ready-to-load poster URL string, when derivable.
     var posterURL: String?
     var updatedAt: Date
-    // Anitr 2.9 (optional, backward compatible): «أكمل المشاهدة»
+    // Nexep 2.9 (optional, backward compatible): «أكمل المشاهدة»
     // fallback + streak for home/lock-screen widgets.
     var continueTitle: String? = nil
     var continueEpisode: Int? = nil
     var streakDays: Int? = nil
 }
 
-/// AniList/MyAnimeList progress higher than local (Anitr 2.9),
+/// AniList/MyAnimeList progress higher than local (Nexep 2.9),
 /// surfaced for an explicit adopt/keep decision instead of a
 /// silent merge. Adopting never re-adds manually removed episodes.
 struct ProgressConflict: Identifiable, Equatable {
@@ -823,7 +823,7 @@ struct ProgressConflict: Identifiable, Equatable {
 }
 
 
-/// One smart recommendation (Anitr 2.5), from TMDB recommendations
+/// One smart recommendation (Nexep 2.5), from TMDB recommendations
 /// for a highly rated entry or AniList recommendations. Cached as
 /// JSON in UserDefaults; `id` is "tmdb:<id>" or "anilist:<id>" so
 /// «مو مهتم» dismissals survive relaunches.
@@ -842,7 +842,7 @@ struct Recommendation: Codable, Identifiable, Equatable {
     var year: Int?
     var voteAverage: Double?
     var totalEpisodes: Int
-    /// "anime" / "series" / "movie" (Anitr 3.1); cached pre-3.1
+    /// "anime" / "series" / "movie" (Nexep 3.1); cached pre-3.1
     /// values "series"/"movie" meant anime series/film and are
     /// interpreted as anime when added (see Store).
     var mediaKind: String?
@@ -953,7 +953,7 @@ struct TMDBListResponse: Decodable {
 }
 
 /// One TMDB list result, unified across TV and movie payloads
-/// (Anitr 3.1): TV uses name/first_air_date, movies use
+/// (Nexep 3.1): TV uses name/first_air_date, movies use
 /// title/release_date, and search/multi adds media_type.
 struct TMDBShow: Codable, Identifiable, Equatable {
     var id: Int
@@ -1047,7 +1047,7 @@ struct TMDBGenre: Codable, Equatable {
     var name: String
 }
 
-/// TMDB production company («المنتجون», Anitr 2.8).
+/// TMDB production company («المنتجون», Nexep 2.8).
 struct TMDBCompany: Codable, Equatable {
     var id: Int?
     var name: String?
@@ -1060,7 +1060,7 @@ struct TMDBCompany: Codable, Equatable {
     }
 }
 
-/// TMDB created_by entry («صانع العمل», Anitr 2.8).
+/// TMDB created_by entry («صانع العمل», Nexep 2.8).
 struct TMDBCreator: Codable, Equatable {
     var id: Int?
     var name: String?
@@ -1074,7 +1074,7 @@ struct TMDBCreator: Codable, Equatable {
 }
 
 /// TMDB credits: cast (character + voice actor) and crew
-/// (director / original creator), Anitr 2.8 fallback source.
+/// (director / original creator), Nexep 2.8 fallback source.
 struct TMDBCredits: Codable, Equatable {
     struct CastMember: Codable, Equatable {
         var name: String?
@@ -1243,7 +1243,7 @@ struct TMDBEpisode: Codable, Equatable {
     }
 }
 
-/// TMDB season details (`/tv/{id}/season/{n}`, Anitr 2.9):
+/// TMDB season details (`/tv/{id}/season/{n}`, Nexep 2.9):
 /// per-episode stills/titles/dates/runtimes for episode cards.
 struct TMDBSeasonDetails: Codable, Equatable {
     var id: Int?
@@ -1347,7 +1347,7 @@ struct TMDBMovie: Codable, Identifiable, Equatable {
     }
 }
 
-// MARK: - TMDB watch providers («وين تشاهده», Anitr 2.7)
+// MARK: - TMDB watch providers («وين تشاهده», Nexep 2.7)
 
 struct TMDBWatchProvidersResponse: Codable {
     var id: Int?
@@ -1561,7 +1561,7 @@ struct CinemetaVideo: Codable, Identifiable {
     var episode: Int?
     var number: Int?
     var released: String?
-    /// Episode thumbnail / overview (Anitr 2.9, optional so old
+    /// Episode thumbnail / overview (Nexep 2.9, optional so old
     /// cached Cinemeta payloads still decode).
     var thumbnail: String?
     var overview: String?
@@ -1597,7 +1597,7 @@ struct CinemetaVideo: Codable, Identifiable {
 }
 
 
-/// One line of the sync diagnostic log (Anitr 2.6): what the last
+/// One line of the sync diagnostic log (Nexep 2.6): what the last
 /// Stremio sync did with one item and why, in plain Arabic. Never
 /// contains keys, tokens or auth data.
 struct SyncDiagnosticEntry: Codable, Identifiable, Equatable {

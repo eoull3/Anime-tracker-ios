@@ -213,7 +213,7 @@ struct SettingsView: View {
                 pendingRestoreData = nil
             }
         } message: {
-            Text("إذا كانت نسخة Anitr كاملة، بيُستبدل محتوى قائمتك وسجل مشاهدتك الحالي بمحتواها (والحالي ينحفظ في نسخ داخلية). وإذا كانت قائمة مشتركة، بتندمج مع قائمتك بدون حذف.")
+            Text("إذا كانت نسخة Nexep كاملة، بيُستبدل محتوى قائمتك وسجل مشاهدتك الحالي بمحتواها (والحالي ينحفظ في نسخ داخلية). وإذا كانت قائمة مشتركة، بتندمج مع قائمتك بدون حذف.")
         }
     }
 
@@ -513,7 +513,7 @@ struct SettingsView: View {
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 } else {
-                    Text("١. من anilist.co/settings/developer أنشئ عميلًا جديدًا (Create New Client) وسمّه Anitr.\n٢. في خانة Redirect URL اكتب: anitr://oauth/anilist\n٣. انسخ رقم Client ID والصقه هنا، ثم اضغط تسجيل الدخول ووافق في صفحة AniList.")
+                    Text("١. من anilist.co/settings/developer أنشئ عميلًا جديدًا (Create New Client) وسمّه Nexep.\n٢. في خانة Redirect URL اكتب: anitr://oauth/anilist\n٣. انسخ رقم Client ID والصقه هنا، ثم اضغط تسجيل الدخول ووافق في صفحة AniList.")
                         .font(.footnote)
                         .foregroundColor(.secondary)
 
@@ -627,7 +627,7 @@ struct SettingsView: View {
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 } else {
-                    Text("١. من myanimelist.net/apiconfig أنشئ تطبيقًا جديدًا (Create ID) وسمّه Anitr.\n٢. اختر App Type: Other، وفي خانة App Redirect URL اكتب: anitr://oauth/mal\n٣. انسخ Client ID والصقه هنا، ثم اضغط تسجيل الدخول ووافق في صفحة MyAnimeList.")
+                    Text("١. من myanimelist.net/apiconfig أنشئ تطبيقًا جديدًا (Create ID) وسمّه Nexep.\n٢. اختر App Type: Other، وفي خانة App Redirect URL اكتب: anitr://oauth/mal\n٣. انسخ Client ID والصقه هنا، ثم اضغط تسجيل الدخول ووافق في صفحة MyAnimeList.")
                         .font(.footnote)
                         .foregroundColor(.secondary)
 
@@ -723,7 +723,7 @@ struct SettingsView: View {
     }
 
 
-    // MARK: - Trakt comments (Anitr 2.9)
+    // MARK: - Trakt comments (Nexep 2.9)
 
     private var traktSection: some View {
         Section {
@@ -780,7 +780,7 @@ struct SettingsView: View {
             DisclosureGroup("كيف أنشئ تطبيق Trakt API؟") {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("١. سجّل دخولك في trakt.tv ثم افتح صفحة إنشاء تطبيق API من إعدادات حسابك (API Apps).")
-                    Text("٢. أنشئ تطبيقًا جديدًا باسم مثل Anitr، وضع Redirect URI بالضبط: anitr://oauth/trakt")
+                    Text("٢. أنشئ تطبيقًا جديدًا باسم مثل Nexep، وضع Redirect URI بالضبط: anitr://oauth/trakt")
                     Text("٣. انسخ Client ID والصقه فوق. ما تحتاج Client Secret أبدًا: تسجيل الدخول عندنا بـ PKCE حسب توثيق Trakt الحالي، فلا تشارك السر مع أحد.")
                     Text("٤. اضغط تسجيل دخول Trakt ووافق. التعليقات على Trakt بالإنجليزية وبـ٥ كلمات على الأقل، مع وسم الحرق بصدق.")
                 }
@@ -795,7 +795,7 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Custom lists + Wrapped (Anitr 2.9)
+    // MARK: - Custom lists + Wrapped (Nexep 2.9)
 
     private var listsAndWrappedSection: some View {
         Section {
@@ -807,7 +807,7 @@ struct SettingsView: View {
             NavigationLink {
                 WrappedView()
             } label: {
-                Label("بطاقة السنة — Anitr Wrapped", systemImage: "party.popper.fill")
+                Label("بطاقة السنة — Nexep Wrapped", systemImage: "party.popper.fill")
             }
         } header: {
             Text("قوائم وبطاقة السنة")
@@ -968,7 +968,7 @@ struct SettingsView: View {
             return
         }
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Anitr-backup.json")
+            .appendingPathComponent("Nexep-backup.json")
         do {
             try data.write(to: url, options: [.atomic])
             backupURL = url
@@ -1180,7 +1180,7 @@ struct SettingsView: View {
 
     // MARK: - Appearance
 
-    /// Home sections the user can show/hide (Anitr 2.7), in the
+    /// Home sections the user can show/hide (Nexep 2.7), in the
     /// same order they appear on Home.
     private static let homeSectionOptions: [(id: String, title: String)] = [
         ("continue", "أكمل المشاهدة"),
@@ -1404,12 +1404,12 @@ struct SettingsView: View {
                     UIApplication.shared.open(url)
                 }
             } label: {
-                Label("فتح إعدادات Anitr في iOS", systemImage: "gearshape")
+                Label("فتح إعدادات Nexep في iOS", systemImage: "gearshape")
             }
         } header: {
             Text("التحديث بالخلفية")
         } footer: {
-            Text("Anitr يطلب من iOS يصحّيه بالخلفية كل فترة عشان يزامن Stremio ويحدّث مواعيد الحلقات والتنبيهات بدون ما تفتحه. بصراحة: iOS هو اللي يقرر التوقيت فعليًا حسب استخدامك والبطارية، فممكن يتأخر. تأكد من تفعيل «تحديث التطبيقات في الخلفية» لـ Anitr من إعدادات iOS، وأي فتح للتطبيق يزامن فورًا.")
+            Text("Nexep يطلب من iOS يصحّيه بالخلفية كل فترة عشان يزامن Stremio ويحدّث مواعيد الحلقات والتنبيهات بدون ما تفتحه. بصراحة: iOS هو اللي يقرر التوقيت فعليًا حسب استخدامك والبطارية، فممكن يتأخر. تأكد من تفعيل «تحديث التطبيقات في الخلفية» لـ Nexep من إعدادات iOS، وأي فتح للتطبيق يزامن فورًا.")
         }
     }
 
@@ -1417,7 +1417,7 @@ struct SettingsView: View {
 
     private var signingSection: some View {
         Section {
-            Text("إذا ثبّت Anitr عبر SideStore بحساب Apple مجاني، التوقيع ينتهي بعد 7 أيام ولازم يتجدد، وإلا يوقف التطبيق عن الفتح. هذا حد من Apple، مو من التطبيق.")
+            Text("إذا ثبّت Nexep عبر SideStore بحساب Apple مجاني، التوقيع ينتهي بعد 7 أيام ولازم يتجدد، وإلا يوقف التطبيق عن الفتح. هذا حد من Apple، مو من التطبيق.")
                 .font(.footnote)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1425,7 +1425,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 signingStep("فعّل التجديد التلقائي في SideStore من إعداداته (Background Refresh)، وخلك على نفس شبكة Wi-Fi مع كمبيوتر فيه AltServer شغال، أو استخدم VPN الخاص بـ SideStore حسب طريقتك.")
                 signingStep("افتح SideStore مرة كل كم يوم وهو متصل، عشان يجدد قبل الانتهاء.")
-                signingStep("فعّل تنبيهات Anitr: بنذكّرك في اليوم السادس إذا ما فتحت التطبيق، قبل ما ينتهي التوقيع بيوم.")
+                signingStep("فعّل تنبيهات Nexep: بنذكّرك في اليوم السادس إذا ما فتحت التطبيق، قبل ما ينتهي التوقيع بيوم.")
             }
         } header: {
             Text("توقيع SideStore (7 أيام)")
@@ -1448,7 +1448,7 @@ struct SettingsView: View {
     private var aboutSection: some View {
         Section("حول التطبيق") {
             HStack {
-                Text("Anitr")
+                Text("Nexep")
                 Spacer()
                 Text("الإصدار 3.2")
                     .foregroundColor(.secondary)

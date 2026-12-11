@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - Custom & shared lists (Anitr 2.9)
+// MARK: - Custom & shared lists (Nexep 2.9)
 //
 // Named local lists referencing library entries by UUID, saved
 // in Documents/custom-lists.json (separate file, so old versions
@@ -151,7 +151,7 @@ struct CustomListsView: View {
         decoder.dateDecodingStrategy = .iso8601
         guard let shared = try? decoder.decode(SharedCustomList.self, from: data),
               shared.kind == "anitr-custom-list" else {
-            message = "هذا الملف ليس قائمة Anitr مشتركة."
+            message = "هذا الملف ليس قائمة Nexep مشتركة."
             return
         }
         var entryIds: [UUID] = []
@@ -239,7 +239,7 @@ private struct CustomListDetailView: View {
                 if let shareImage {
                     ShareLink(
                         item: shareImage,
-                        preview: SharePreview(list?.name ?? "قائمة Anitr", image: shareImage)
+                        preview: SharePreview(list?.name ?? "قائمة Nexep", image: shareImage)
                     ) {
                         Label("مشاركة بطاقة صورة", systemImage: "photo")
                     }
@@ -263,7 +263,7 @@ private struct CustomListDetailView: View {
     }
 
     private var shareText: String {
-        var lines = ["\(list?.name ?? "قائمتي") — من Anitr"]
+        var lines = ["\(list?.name ?? "قائمتي") — من Nexep"]
         for (index, entry) in entries.enumerated() {
             lines.append("\(index + 1). \(entry.title)")
         }
@@ -385,7 +385,7 @@ private struct CustomListShareCard: View {
                     .foregroundColor(.white.opacity(0.8))
             }
             Spacer()
-            Text("Anitr")
+            Text("Nexep")
                 .font(.headline.bold())
                 .foregroundColor(.white.opacity(0.85))
         }

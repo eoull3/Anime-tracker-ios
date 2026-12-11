@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Trakt comments (Anitr 2.9)
+// MARK: - Trakt comments (Nexep 2.9)
 //
 // Implemented from Trakt's official developer docs
 // (developer.trakt.tv, checked 2026-12-11):
@@ -317,7 +317,7 @@ struct TraktService {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("2", forHTTPHeaderField: "trakt-api-version")
         request.setValue(clientId, forHTTPHeaderField: "trakt-api-key")
-        request.setValue("Anitr/2.9", forHTTPHeaderField: "User-Agent")
+        request.setValue("Nexep/2.9", forHTTPHeaderField: "User-Agent")
         if let accessToken, !accessToken.isEmpty {
             request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         }

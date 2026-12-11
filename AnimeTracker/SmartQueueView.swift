@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - «ماذا أشاهد الليلة؟» smart queue (Anitr 2.9)
+// MARK: - «ماذا أشاهد الليلة؟» smart queue (Nexep 2.9)
 //
 // Ranks the next unwatched (and already aired) episode of every
 // watching/paused entry by: recent activity, how freshly the

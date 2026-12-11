@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Sequel / new-season alerts (Anitr 2.9)
+// MARK: - Sequel / new-season alerts (Nexep 2.9)
 //
 // Checks AniList public GraphQL relations (SEQUEL edges, no
 // token needed) for completed entries. A local notification

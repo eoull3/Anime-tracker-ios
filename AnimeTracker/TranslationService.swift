@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-// MARK: - Arabic translation (Anitr 3.2)
+// MARK: - Arabic translation (Nexep 3.2)
 //
 // Uses the free MyMemory translation API (no key, no account):
 // GET https://api.mymemory.translated.net/get?q=...&langpair=en|ar
@@ -96,7 +96,7 @@ struct TranslationService {
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
-        request.setValue("Anitr iOS", forHTTPHeaderField: "User-Agent")
+        request.setValue("Nexep iOS", forHTTPHeaderField: "User-Agent")
         let data: Data
         do {
             let (body, response) = try await URLSession.shared.data(for: request)

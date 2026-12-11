@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 import UIKit
 
-// MARK: - Sign in with Google (Anitr 3.2)
+// MARK: - Sign in with Google (Nexep 3.2)
 //
 // Practical alternative to Sign in with Apple, whose entitlement
 // a free SideStore signing cannot provision. This is Google's
@@ -26,7 +26,7 @@ import UIKit
 //     Connect userinfo endpoint. Scopes: openid email profile
 //     only — no Gmail/Drive access.
 // Honest scope: like Apple sign-in this is a local identity.
-// There is no Anitr server and no cloud sync; tokens live in
+// There is no Nexep server and no cloud sync; tokens live in
 // the Keychain on this device only.
 
 /// Profile returned by Google's userinfo endpoint.

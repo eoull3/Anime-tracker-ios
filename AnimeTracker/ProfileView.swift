@@ -3,7 +3,7 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-// MARK: - Profile (Anitr 3.1)
+// MARK: - Profile (Nexep 3.1)
 //
 // Local profile: editable username, avatar and a large banner,
 // both choosable from the user's own works (posters, backdrops,
@@ -162,7 +162,7 @@ struct AppleSignInSection: View {
                 .cornerRadius(12)
             }
 
-            Text("تسجيل الدخول بـ Apple هنا هوية محلية على جهازك فقط: ما فيه خادم Anitr ولا مزامنة سحابية، وقائمتك ومفضلتك تبقى على جهازك سواء سجّلت أو لا. اسمك وبريدك (إن شاركتهما Apple أول مرة) ينحفظان على الجهاز، ومعرّف Apple في Keychain. بصراحة: قدرة Sign in with Apple تحتاج entitlement في توقيع التطبيق قد لا يدعمه التوقيع المجاني عبر SideStore، فإذا رفض iOS التفويض بيظهر لك السبب وتكمل كضيف بدون ما يتعطل شيء.")
+            Text("تسجيل الدخول بـ Apple هنا هوية محلية على جهازك فقط: ما فيه خادم Nexep ولا مزامنة سحابية، وقائمتك ومفضلتك تبقى على جهازك سواء سجّلت أو لا. اسمك وبريدك (إن شاركتهما Apple أول مرة) ينحفظان على الجهاز، ومعرّف Apple في Keychain. بصراحة: قدرة Sign in with Apple تحتاج entitlement في توقيع التطبيق قد لا يدعمه التوقيع المجاني عبر SideStore، فإذا رفض iOS التفويض بيظهر لك السبب وتكمل كضيف بدون ما يتعطل شيء.")
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -177,7 +177,7 @@ struct AppleSignInSection: View {
     }
 }
 
-// MARK: - Profile page (Anitr 3.2)
+// MARK: - Profile page (Nexep 3.2)
 //
 // Rich profile: large banner with circular share/settings
 // buttons, overlapping avatar, edit button, name + @username,
@@ -185,7 +185,7 @@ struct AppleSignInSection: View {
 // achievement badges, favorites grid, and a designed "more"
 // link list (stats, lists, friends, news, settings) so no
 // plain overflow menu is needed. No followers/following —
-// Anitr has no social graph. All numbers come from the
+// Nexep has no social graph. All numbers come from the
 // app's own records only.
 
 private struct HexagonShape: Shape {
@@ -289,7 +289,7 @@ struct ProfileView: View {
     }
 
     private var shareText: String {
-        "\(store.profileDisplayName) على Anitr: \(watchedEpisodesTotal) حلقة، \(movieCount) فيلم أنمي، \(store.favoriteEntries.count) مفضلة."
+        "\(store.profileDisplayName) على Nexep: \(watchedEpisodesTotal) حلقة، \(movieCount) فيلم أنمي، \(store.favoriteEntries.count) مفضلة."
     }
 
     private var identitySection: some View {

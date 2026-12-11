@@ -113,7 +113,7 @@ struct EntryDetailView: View {
                             .lineLimit(1)
                     }
                     // Status + favorite chips: same height, equal
-                    // width, one line each (Anitr 3.0 — the old
+                    // width, one line each (Nexep 3.0 — the old
                     // favorite button wrapped to two lines and
                     // towered over the status label).
                     HStack(spacing: 8) {
@@ -306,7 +306,7 @@ struct EntryDetailView: View {
         }
     }
 
-    // MARK: - Story («القصة», Anitr 2.7)
+    // MARK: - Story («القصة», Nexep 2.7)
 
     private var storySection: some View {
         Section("القصة") {
@@ -340,7 +340,7 @@ struct EntryDetailView: View {
     }
 
 
-    // MARK: - Work info («معلومات العمل», Anitr 2.8)
+    // MARK: - Work info («معلومات العمل», Nexep 2.8)
 
     private func loadWorkInfo() async {
         guard !workInfoLoaded, !workInfoLoading else { return }
@@ -518,7 +518,7 @@ struct EntryDetailView: View {
         .padding(.vertical, 2)
     }
 
-    // MARK: - Where to watch («وين تشاهده», Anitr 2.7)
+    // MARK: - Where to watch («وين تشاهده», Nexep 2.7)
 
     private func loadProviders() async {
         guard !providersLoaded, !providersLoading else { return }
@@ -540,7 +540,7 @@ struct EntryDetailView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Stremio")
                         .font(.subheadline.weight(.semibold))
-                    Text("خيارك الحالي في Anitr")
+                    Text("خيارك الحالي في Nexep")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }

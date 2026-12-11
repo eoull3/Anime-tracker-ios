@@ -1,6 +1,6 @@
 //
 //  AnimeTrackerWidget.swift
-//  AnimeTrackerWidget — ويدجت «الحلقة القادمة» لتطبيق Anitr
+//  AnimeTrackerWidget — ويدجت «الحلقة القادمة» لتطبيق Nexep
 //
 //  يقرأ بيانات الحلقة القادمة من App Group UserDefaults:
 //    suite: group.com.ghazoul.animetracker
@@ -32,7 +32,7 @@ struct NextEpisodePayload: Decodable {
     let episode: Int?
     let airDate: Date?
     let posterPath: String?
-    // Anitr 2.9: «أكمل المشاهدة» fallback + streak (optional).
+    // Nexep 2.9: «أكمل المشاهدة» fallback + streak (optional).
     let continueTitle: String?
     let continueEpisode: Int?
     let streakDays: Int?
@@ -287,7 +287,7 @@ struct NextEpisodeWidgetView: View {
         .padding(12)
     }
 
-    // MARK: شاشة القفل (Anitr 2.9)
+    // MARK: شاشة القفل (Nexep 2.9)
 
     private func accessoryRectangularView(_ payload: NextEpisodePayload) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -370,7 +370,7 @@ struct NextEpisodeWidgetView: View {
             Spacer(minLength: 0)
             Text("لا حلقة قادمة")
                 .font(.headline)
-            Text("افتح Anitr لتحديث قائمتك")
+            Text("افتح Nexep لتحديث قائمتك")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
@@ -403,7 +403,7 @@ struct AnimeTrackerWidget: Widget {
             NextEpisodeWidgetView(entry: entry)
         }
         .configurationDisplayName("الحلقة القادمة")
-        .description("يعرض أقرب حلقة قادمة من قائمتك في Anitr ومتى تنزل.")
+        .description("يعرض أقرب حلقة قادمة من قائمتك في Nexep ومتى تنزل.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular, .accessoryInline])
     }
 }

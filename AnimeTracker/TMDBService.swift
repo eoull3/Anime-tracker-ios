@@ -149,7 +149,7 @@ struct TMDBService {
             apiKey: apiKey,
             queryItems: [URLQueryItem(name: "language", value: "ar-SA")]
         )
-        // Always merge the English name (Anitr 2.8): the ar-SA
+        // Always merge the English name (Nexep 2.8): the ar-SA
         // name falls back to Japanese when no Arabic name exists,
         // and English is the default display title.
         let needsEnglish = details.englishName == nil
@@ -301,7 +301,7 @@ struct TMDBService {
         return nil
     }
 
-    /// Cast/crew credits («الشخصيات» fallback, Anitr 2.8),
+    /// Cast/crew credits («الشخصيات» fallback, Nexep 2.8),
     /// cached 7 days per title.
     func credits(apiKey: String, id: Int, isMovie: Bool) async throws -> TMDBCredits {
         let kind = isMovie ? "movie" : "tv"
@@ -321,7 +321,7 @@ struct TMDBService {
         return response
     }
 
-    /// IMDb id for a TMDB title via external_ids (Anitr 2.8),
+    /// IMDb id for a TMDB title via external_ids (Nexep 2.8),
     /// used to open Stremio directly when the entry has none.
     func imdbId(apiKey: String, id: Int, isMovie: Bool) async throws -> String? {
         struct ExternalIds: Decodable {
@@ -338,7 +338,7 @@ struct TMDBService {
         return (value?.isEmpty == false) ? value : nil
     }
 
-    /// Season details with per-episode stills/titles (Anitr 2.9
+    /// Season details with per-episode stills/titles (Nexep 2.9
     /// episode cards), cached 3 days per show+season. English
     /// episode titles/overviews, matching the default title
     /// language; Arabic episode metadata is usually absent.

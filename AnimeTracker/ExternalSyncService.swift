@@ -21,7 +21,7 @@ struct ExternalSyncOutcome {
     var seasonMappings: [UUID: [ExternalSeasonMapping]] = [:]
     var anilistFingerprints: [UUID: String] = [:]
     var malFingerprints: [UUID: String] = [:]
-    /// Remote progress higher than local (Anitr 2.9).
+    /// Remote progress higher than local (Nexep 2.9).
     var conflicts: [ProgressConflict] = []
 }
 
@@ -53,7 +53,7 @@ private enum ExternalKind {
 /// Pushes the local list to AniList (GraphQL) or MyAnimeList (REST).
 ///
 /// Multi-season handling: AniList/MAL have one entry per
-/// season/cour while Anitr stores one entry with absolute episode
+/// season/cour while Nexep stores one entry with absolute episode
 /// numbers, so sync resolves the sequel chain, allocates the exact
 /// watched set across segments capped by each segment's episode
 /// count, and uploads each segment with its own status. Ambiguous

@@ -211,7 +211,7 @@ struct HomeView: View {
             }
     }
 
-    // MARK: Anitr 2.7 home rows
+    // MARK: Nexep 2.7 home rows
 
     private var continueEntries: [AnimeEntry] {
         store.visibleEntries
@@ -735,7 +735,7 @@ struct HomeView: View {
         .padding(.horizontal, 16)
     }
 
-    // MARK: - Progress conflicts (Anitr 2.9)
+    // MARK: - Progress conflicts (Nexep 2.9)
 
     private var conflictSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -931,7 +931,7 @@ struct HomeView: View {
         }
     }
 
-    /// Spoiler shield on home cards (Anitr 2.9): poster blurred
+    /// Spoiler shield on home cards (Nexep 2.9): poster blurred
     /// until tapped when the shield is on.
     private func isShielded(_ entry: AnimeEntry) -> Bool {
         store.spoilerShieldEnabled && !revealedShieldIds.contains(entry.id)
@@ -1156,7 +1156,7 @@ struct HomeView: View {
         return "توقفت عن متابعته من فترة."
     }
 
-    // MARK: - Anitr 2.7 rows (continue / favorites / monthly /
+    // MARK: - Nexep 2.7 rows (continue / favorites / monthly /
     // trending / completed / planned)
 
     private var continueSection: some View {
@@ -1465,7 +1465,7 @@ struct HomeView: View {
 }
 
 
-// MARK: - AniList discover rows (Anitr home)
+// MARK: - AniList discover rows (Nexep home)
 
 struct HomeALItem: Identifiable, Decodable {
     struct Title: Decodable {

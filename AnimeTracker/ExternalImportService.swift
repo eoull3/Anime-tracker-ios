@@ -1,7 +1,7 @@
 import Foundation
 
 /// One anime imported from AniList/MyAnimeList (or recommended by
-/// AniList), normalized to Anitr's shapes. `sequelExternalIds` /
+/// AniList), normalized to Nexep's shapes. `sequelExternalIds` /
 /// `prequelExternalIds` are ids in the same service the item came
 /// from (AniList ids for AniList items, MAL ids for MAL items), so
 /// the caller can stitch seasons/cours together.

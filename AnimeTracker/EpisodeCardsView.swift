@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Episodes list + episode detail (Anitr 2.9)
+// MARK: - Episodes list + episode detail (Nexep 2.9)
 //
 // Functional layout requested by the user (not a copy of any
 // other app's identity): overall progress header, season card
@@ -595,7 +595,7 @@ struct EpisodeDetailSheet: View {
     }
 
     var body: some View {
-        // Full-bleed episode page (Anitr 3.0, user's reference):
+        // Full-bleed episode page (Nexep 3.0, user's reference):
         // big still with gradient + circular close/options,
         // work title in accent caps, big episode title over the
         // gradient, meta + rating badges, overview with a
@@ -1038,7 +1038,7 @@ struct EpisodeDetailSheet: View {
             HStack(spacing: 10) {
                 Image(systemName: "play.tv.fill")
                     .foregroundColor(Color.accentColor)
-                Text("Stremio — خيارك الحالي في Anitr")
+                Text("Stremio — خيارك الحالي في Nexep")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
             }

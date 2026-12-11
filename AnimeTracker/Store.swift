@@ -23,7 +23,7 @@ final class Store: ObservableObject {
     /// Stremio items that could not be matched/imported, with the
     /// reason. Shown in Settings; never skipped silently.
     @Published private(set) var unmatchedItems: [UnmatchedStremioItem] = []
-    /// What the last Stremio sync did per item and why (Anitr 2.6),
+    /// What the last Stremio sync did per item and why (Nexep 2.6),
     /// shown in Settings and copyable. No secrets ever included.
     @Published private(set) var syncDiagnostics: [SyncDiagnosticEntry] = []
     /// Arabic message describing a data recovery, when one happened
@@ -122,15 +122,15 @@ final class Store: ObservableObject {
     @Published var interfaceDirection: String = "rtl" {
         didSet { UserDefaults.standard.set(interfaceDirection, forKey: Self.interfaceDirectionKey) }
     }
-    /// Accent colour hex (Anitr 2.7), applied app-wide via tint.
+    /// Accent colour hex (Nexep 2.7), applied app-wide via tint.
     @Published var accentColorHex: String = AccentTheme.defaultHex {
         didSet { UserDefaults.standard.set(accentColorHex, forKey: Self.accentColorHexKey) }
     }
-    /// Region for TMDB watch providers (Anitr 2.7). Saudi default.
+    /// Region for TMDB watch providers (Nexep 2.7). Saudi default.
     @Published var watchRegion: String = "SA" {
         didSet { UserDefaults.standard.set(watchRegion, forKey: Self.watchRegionKey) }
     }
-    /// Display-title language (Anitr 2.8): "english" (default,
+    /// Display-title language (Nexep 2.8): "english" (default,
     /// the user does not want Japanese titles) / "arabic" /
     /// "original". Changing it re-titles the whole list from the
     /// stored title variants.
@@ -140,7 +140,7 @@ final class Store: ObservableObject {
             applyTitleLanguage()
         }
     }
-    /// Home section ids the user hid in Settings (Anitr 2.7).
+    /// Home section ids the user hid in Settings (Nexep 2.7).
     @Published var hiddenHomeSections: [String] = [] {
         didSet { UserDefaults.standard.set(hiddenHomeSections, forKey: Self.hiddenHomeSectionsKey) }
     }
@@ -156,16 +156,16 @@ final class Store: ObservableObject {
             hiddenHomeSections.append(id)
         }
     }
-    /// Spoiler shield («درع حرق», Anitr 2.9): blur/hide stills,
+    /// Spoiler shield («درع حرق», Nexep 2.9): blur/hide stills,
     /// titles and overviews of unwatched episodes until tapped.
     @Published var spoilerShieldEnabled: Bool = false {
         didSet { UserDefaults.standard.set(spoilerShieldEnabled, forKey: Self.spoilerShieldKey) }
     }
-    /// Sequel/new-season alerts via AniList relations (Anitr 2.9).
+    /// Sequel/new-season alerts via AniList relations (Nexep 2.9).
     @Published var sequelAlertsEnabled: Bool = true {
         didSet { UserDefaults.standard.set(sequelAlertsEnabled, forKey: Self.sequelAlertsKey) }
     }
-    /// Trakt comments (Anitr 2.9): user-created API app client id
+    /// Trakt comments (Nexep 2.9): user-created API app client id
     /// (not a secret; tokens live in Keychain, no client secret —
     /// PKCE per Trakt's current docs).
     @Published var traktClientId: String = "" {
@@ -174,10 +174,10 @@ final class Store: ObservableObject {
     @Published private(set) var traktConnected: Bool = false
     @Published private(set) var traktLoggingIn: Bool = false
     @Published var traktMessage: String?
-    /// Remote-progress conflicts awaiting adopt/keep (Anitr 2.9).
+    /// Remote-progress conflicts awaiting adopt/keep (Nexep 2.9).
     @Published private(set) var progressConflicts: [ProgressConflict] = []
 
-    // MARK: Sign in with Apple (Anitr 3.1, local identity only)
+    // MARK: Sign in with Apple (Nexep 3.1, local identity only)
     /// Apple user identifier is in the Keychain; name/email (only
     /// shared by Apple on first authorization) in UserDefaults.
     /// No server, no cloud sync — see AppleSignInService.
@@ -187,7 +187,7 @@ final class Store: ObservableObject {
     @Published var appleMessage: String?
     private let appleSignInService = AppleSignInService()
 
-    // MARK: Sign in with Google (Anitr 3.2, local identity)
+    // MARK: Sign in with Google (Nexep 3.2, local identity)
     /// Practical alternative to Apple sign-in, whose entitlement
     /// free SideStore signing cannot provision. User-created iOS
     /// OAuth Client ID (not a secret) in UserDefaults; tokens and
@@ -209,7 +209,7 @@ final class Store: ObservableObject {
         !googleClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    // MARK: Profile (Anitr 3.1)
+    // MARK: Profile (Nexep 3.1)
     /// Editable username, stored locally. Apple name fills it on
     /// sign-in only when it is still empty.
     @Published var profileUsername: String = "" {
@@ -258,13 +258,13 @@ final class Store: ObservableObject {
 
     @Published private(set) var savedFriendList: SharedListExport?
 
-    /// Smart recommendations («مقترح لك», Anitr 2.5), cached 24h.
+    /// Smart recommendations («مقترح لك», Nexep 2.5), cached 24h.
     @Published private(set) var recommendations: [Recommendation] = []
     @Published private(set) var recommendationsLoading: Bool = false
     @Published var recommendationsMessage: String?
     private var dismissedRecommendationIds: Set<String> = []
 
-    /// Trending/seasonal anime for the home row (Anitr 2.7),
+    /// Trending/seasonal anime for the home row (Nexep 2.7),
     /// from TMDB discover; empty without a TMDB key.
     @Published private(set) var trendingAnime: [TMDBShow] = []
     @Published private(set) var trendingLoading: Bool = false
@@ -419,7 +419,7 @@ final class Store: ObservableObject {
             recommendations = cached
         }
         pruneRecommendations()
-        // Tracked-episode «تراجع» action (Anitr 2.4): register the
+        // Tracked-episode «تراجع» action (Nexep 2.4): register the
         // category/delegate and route undo taps back into the store.
         NotificationService.registerCategoriesAndDelegate()
         NotificationService.onUndoTracked = { [weak self] entryId, episode in
@@ -543,7 +543,7 @@ final class Store: ObservableObject {
             let result = try await googleSignInService.signIn(clientId: googleClientId)
             saveGoogleTokens(result.tokens)
             applyGoogleIdentity(result.identity)
-            googleMessage = "تم تسجيل الدخول بـ Google. هذي هوية محلية على جهازك فقط: ما فيه خادم Anitr ولا مزامنة سحابية، وقائمتك ومفضلتك تبقى على جهازك."
+            googleMessage = "تم تسجيل الدخول بـ Google. هذي هوية محلية على جهازك فقط: ما فيه خادم Nexep ولا مزامنة سحابية، وقائمتك ومفضلتك تبقى على جهازك."
         } catch {
             googleMessage = (error as? LocalizedError)?.errorDescription
                 ?? "تعذّر تسجيل الدخول بـ Google. أكمل كضيف، قائمتك ما تتأثر."
@@ -753,7 +753,7 @@ final class Store: ObservableObject {
     }
 
     /// Re-titles every entry from its stored variants according
-    /// to `titleLanguage` (Anitr 2.8). Manual match corrections
+    /// to `titleLanguage` (Nexep 2.8). Manual match corrections
     /// keep their identity; only the display title changes, and
     /// only when a variant for the chosen language is known.
     func applyTitleLanguage() {
@@ -762,7 +762,7 @@ final class Store: ObservableObject {
             let before = entries[index]
             // Capture the current display title into its variant
             // slot first, so switching language back never loses
-            // the Arabic/English name (Anitr 3.0).
+            // the Arabic/English name (Nexep 3.0).
             normalizeTitle(of: &entries[index])
             if entries[index] != before { changed = true }
         }
@@ -1124,7 +1124,7 @@ final class Store: ObservableObject {
         entries.contains { $0.tmdbId == tmdbId }
     }
 
-    /// Kind-aware TMDB lookup (Anitr 3.1): TMDB TV and movie id
+    /// Kind-aware TMDB lookup (Nexep 3.1): TMDB TV and movie id
     /// spaces overlap, so a film and a series can share an id.
     func contains(tmdbId: Int, kind: MediaKind, isFilmFormat: Bool) -> Bool {
         entries.contains {
@@ -1176,7 +1176,7 @@ final class Store: ObservableObject {
             // Episodes watched while hidden advanced the baseline
             // without being applied; rewind it to what is actually
             // counted locally so the next sync picks them up
-            // (manually removed episodes stay removed). Anitr 2.6.
+            // (manually removed episodes stay removed). Nexep 2.6.
             let counted = entries[index].watchedSet
             entries[index].lastSyncedStremioEpisodeNumbers =
                 entries[index].lastSyncedStremioEpisodeNumbers?
@@ -1268,7 +1268,7 @@ final class Store: ObservableObject {
     /// Inserts a new entry or merges into the existing one (matched by
     /// TMDB / MAL / AniList / IMDb / Stremio id, then title).
     ///
-    /// Merge rules (Anitr 2.3):
+    /// Merge rules (Nexep 2.3):
     /// - Rating, favorite, notes and watch history are preserved.
     /// - A manually set status (`statusManuallySet`) is never
     ///   overwritten by sync/import, except genuine completion:
@@ -1402,7 +1402,7 @@ final class Store: ObservableObject {
                 // The old behaviour adopted the remote set as the
                 // baseline without applying it when local progress
                 // was non-empty, which silently lost episodes
-                // forever (JoJo S1E2, Anitr 2.6 fix).
+                // forever (JoJo S1E2, Nexep 2.6 fix).
                 newSet.formUnion(remoteSet.subtracting(manuallyRemoved))
             }
             merged.lastSyncedStremioEpisodeNumbers = remoteSet.sorted()
@@ -1555,7 +1555,7 @@ final class Store: ObservableObject {
     ) {
         updated.setWatchedSet(newSet)
         // Remember explicit un-watching so sync never re-adds it;
-        // re-watching by hand clears the mark (Anitr 2.6).
+        // re-watching by hand clears the mark (Nexep 2.6).
         var removed = Set(updated.manuallyRemovedEpisodeNumbers ?? [])
         removed.formUnion(oldSet.subtracting(newSet))
         removed.subtract(newSet.subtracting(oldSet))
@@ -2160,7 +2160,7 @@ final class Store: ObservableObject {
     /// error message (never nil in practice; the optional matches
     /// the UI's alert binding).
     ///
-    /// - Anitr backup (`BackupFile`, or any file carrying
+    /// - Nexep backup (`BackupFile`, or any file carrying
     ///   `watchEvents`): replaces entries and history wholesale.
     /// - `SharedListExport` / bare entry array: merged into the
     ///   current list via `addOrUpdate` (existing progress, notes
@@ -2424,7 +2424,7 @@ final class Store: ObservableObject {
 
     private func applyExternalIds(_ outcome: ExternalSyncOutcome) {
         // Surface remote-higher progress for an explicit decision
-        // (Anitr 2.9), unless the user already chose «إبقاء المحلي»
+        // (Nexep 2.9), unless the user already chose «إبقاء المحلي»
         // for exactly this remote value.
         let dismissed = Set(
             UserDefaults.standard.stringArray(forKey: Self.dismissedConflictsKey) ?? [])
@@ -2502,7 +2502,7 @@ final class Store: ObservableObject {
         return message
     }
 
-    // MARK: - AniList / MyAnimeList import (Anitr 2.5)
+    // MARK: - AniList / MyAnimeList import (Nexep 2.5)
 
     /// Pulls the full AniList list and merges it in: new entries are
     /// created, existing ones only gain progress/ids (never lose
@@ -2535,7 +2535,7 @@ final class Store: ObservableObject {
     }
 
     /// Groups imported per-season entries back into sequel chains
-    /// (AniList/MAL split seasons; Anitr keeps one absolute entry),
+    /// (AniList/MAL split seasons; Nexep keeps one absolute entry),
     /// then merges each chain. Returns an Arabic report.
     private func applyImport(
         _ outcome: ExternalImportOutcome,
@@ -2859,7 +2859,7 @@ final class Store: ObservableObject {
             .joined(separator: " ")
     }
 
-    // MARK: - Smart recommendations (Anitr 2.5)
+    // MARK: - Smart recommendations (Nexep 2.5)
 
     /// Loads «مقترح لك»: TMDB recommendations seeded by the user's
     /// highest-rated anime (AniList recommendations when there is
@@ -3116,7 +3116,7 @@ final class Store: ObservableObject {
     }
 
 
-    // MARK: - Anitr 2.7 (trending, seasons, providers, story)
+    // MARK: - Nexep 2.7 (trending, seasons, providers, story)
 
     /// Trending/seasonal anime row for Home, from TMDB discover
     /// (popularity order). No-op without a TMDB key; titles already
@@ -3161,7 +3161,7 @@ final class Store: ObservableObject {
     }
 
     /// Marks a whole season's episodes watched/unwatched at once
-    /// (detail screen, Anitr 2.7), with the same manual-progress
+    /// (detail screen, Nexep 2.7), with the same manual-progress
     /// bookkeeping as single-episode toggles: un-watching is
     /// remembered so sync never re-adds it.
     func setEpisodesWatched(_ entry: AnimeEntry, episodes: Set<Int>, watched: Bool) {
@@ -3206,7 +3206,7 @@ final class Store: ObservableObject {
     }
 
     /// Best Stremio id for an entry, enriching imdbId from TMDB
-    /// external_ids when missing (Anitr 2.8). Falls back to
+    /// external_ids when missing (Nexep 2.8). Falls back to
     /// anilist:/mal: provider ids; nil only when the entry truly
     /// has no identifier, which is the only search case.
     func resolveStremioId(for entry: AnimeEntry) async -> String? {
@@ -3231,7 +3231,7 @@ final class Store: ObservableObject {
         return nil
     }
 
-    /// «معلومات العمل» (Anitr 2.8): studio/producers, characters
+    /// «معلومات العمل» (Nexep 2.8): studio/producers, characters
     /// with Japanese voice actors, director/original creator,
     /// release date and work status. AniList public data loads
     /// even without a TMDB key; cached 7 days in the service.
@@ -3240,7 +3240,7 @@ final class Store: ObservableObject {
     }
 
     /// Fills a missing story/season breakdown on demand when the
-    /// detail screen opens (Anitr 2.7): TMDB first (Arabic story,
+    /// detail screen opens (Nexep 2.7): TMDB first (Arabic story,
     /// English fallback inside TMDBService), then Cinemeta, then
     /// AniList. Identity fields are never overwritten, so a manual
     /// match correction is respected; only empty fields fill in,
@@ -3252,7 +3252,7 @@ final class Store: ObservableObject {
         let needsOverview = updated.overview.trimmingCharacters(
             in: .whitespacesAndNewlines).isEmpty
         let needsSeasons = (updated.seasons ?? []).isEmpty && !updated.isMovie
-        // Anitr 3.0: an Arabic display title with no stored
+        // Nexep 3.0: an Arabic display title with no stored
         // English variant also needs the English fetch — before,
         // only Japanese titles triggered it, so JoJo stayed
         // «مغامرات جوجو العجيبة» in English mode forever.
@@ -3353,7 +3353,7 @@ final class Store: ObservableObject {
             }
         }
 
-        // English title fallback (Anitr 3.0): no TMDB key/id, but
+        // English title fallback (Nexep 3.0): no TMDB key/id, but
         // a stored AniList/MAL id still yields title.english.
         if needsEnglishTitle,
            (updated.englishTitle ?? "").isEmpty,
@@ -3598,7 +3598,7 @@ final class Store: ObservableObject {
                 // Never fingerprint-skip an entry whose baseline
                 // contains episodes not counted locally (and not
                 // manually removed): that is exactly how a watched
-                // episode stayed lost (Anitr 2.6).
+                // episode stayed lost (Nexep 2.6).
                 let baselineGap: Bool = {
                     guard let existing,
                           let baseline = existing.lastSyncedStremioEpisodeNumbers
@@ -3737,7 +3737,7 @@ final class Store: ObservableObject {
     }
 
     /// Plain-Arabic explanation of one Stremio item's sync outcome
-    /// for the diagnostic log (Anitr 2.6). No ids/secrets included.
+    /// for the diagnostic log (Nexep 2.6). No ids/secrets included.
     private func diagnoseStremioOutcome(
         candidate: AnimeEntry,
         existing: AnimeEntry?,
@@ -4065,7 +4065,7 @@ final class Store: ObservableObject {
         return .entry(entry)
     }
 
-    // MARK: - Anitr 2.9: conflicts, Trakt, sequels, streak
+    // MARK: - Nexep 2.9: conflicts, Trakt, sequels, streak
 
     /// Current consecutive-day watching streak (historical imports
     /// excluded, matching Stats).
@@ -4203,7 +4203,7 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Sequel check (Anitr 2.9): AniList SEQUEL relations for
+    /// Sequel check (Nexep 2.9): AniList SEQUEL relations for
     /// completed entries, throttled to once a day unless forced.
     func checkSequels(force: Bool = false) async {
         guard sequelAlertsEnabled else { return }

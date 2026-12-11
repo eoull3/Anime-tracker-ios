@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Anime news tab (Anitr 3.1)
+// MARK: - Anime news tab (Nexep 3.1)
 //
 // Headlines from Anime News Network + Crunchyroll News RSS
 // (see NewsService). News about works in the user's list and

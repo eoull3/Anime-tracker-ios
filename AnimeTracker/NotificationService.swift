@@ -2,11 +2,11 @@ import Foundation
 import UIKit
 import UserNotifications
 
-/// Local notifications for Anitr:
+/// Local notifications for Nexep:
 /// - a new-episode alert on the air date of the next episode,
 /// - a gentle "forgot this anime?" nudge after 14 days without
 ///   activity,
-/// - an immediate "episode tracked" alert (Anitr 2.4) with an
+/// - an immediate "episode tracked" alert (Nexep 2.4) with an
 ///   «تراجع» action when Stremio sync records a new episode, and
 /// - a signing-renewal reminder 6 days after the last refresh, so
 ///   a free-account SideStore signature (7 days) is renewed in time.
@@ -23,7 +23,7 @@ enum NotificationService {
     static let trackedCategoryId = "anitr.tracked.episode"
     static let undoTrackedActionId = "UNDO_TRACKED"
     /// Rich new-episode alert with a «شغّل في Stremio» action
-    /// (Anitr 2.9) — the practical alternative to a Live Activity,
+    /// (Nexep 2.9) — the practical alternative to a Live Activity,
     /// which would need a widget extension target and App Groups
     /// that risk the free SideStore signing (see README).
     static let nextEpisodeCategoryId = "anitr.next.episode"
@@ -44,7 +44,7 @@ enum NotificationService {
     /// the notification delegate. Idempotent; called from both
     /// AnimeTrackerApp and Store init. Note this replaces the
     /// app's whole category set, which is fine: this is the only
-    /// category Anitr uses.
+    /// category Nexep uses.
     static func registerCategoriesAndDelegate() {
         let center = UNUserNotificationCenter.current()
         center.delegate = delegate
@@ -113,7 +113,7 @@ enum NotificationService {
         try? await UNUserNotificationCenter.current().add(request)
     }
 
-    /// Immediate sequel/new-season alert (Anitr 2.9). The caller
+    /// Immediate sequel/new-season alert (Nexep 2.9). The caller
     /// (SequelCheckService) dedupes per sequel+status.
     static func notifySequel(
         entryTitle: String,
@@ -164,7 +164,7 @@ enum NotificationService {
         }
     }
 
-    /// Rebuilds all pending Anitr notifications from the current
+    /// Rebuilds all pending Nexep notifications from the current
     /// list. `notificationHour` (0...23, default 20) is the local
     /// hour for both the new-episode and the stale alert.
     /// Hidden-from-tracking entries are excluded. Does nothing
@@ -327,7 +327,7 @@ enum NotificationService {
     ) -> (fireDate: Date, request: UNNotificationRequest) {
         let fireDate = now.addingTimeInterval(6 * 24 * 60 * 60)
         let content = UNMutableNotificationContent()
-        content.title = "جدّد توقيع Anitr"
+        content.title = "جدّد توقيع Nexep"
         content.body = "باقي يوم تقريبًا على انتهاء توقيع SideStore (7 أيام بحساب مجاني). افتح SideStore وجدّد التوقيع عشان ما يوقف التطبيق."
         content.sound = .default
         return (fireDate, makeRequest(

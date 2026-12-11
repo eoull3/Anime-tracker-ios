@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Trakt comments UI (Anitr 2.9)
+// MARK: - Trakt comments UI (Nexep 2.9)
 //
 // Section on the entry page (work comments) and a sheet from an
 // episode card (episode comments). Spoiler comments are hidden

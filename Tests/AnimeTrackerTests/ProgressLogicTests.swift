@@ -1,7 +1,7 @@
 import XCTest
 @testable import AnimeTracker
 
-/// Logic tests for Anitr 2.3 progress handling.
+/// Logic tests for Nexep 2.3 progress handling.
 ///
 /// NOTE: these tests are not yet wired into an Xcode test target
 /// (the project file is hand-maintained; adding a test target by
@@ -207,7 +207,7 @@ final class ProgressLogicTests: XCTestCase {
             ExternalSyncService.convertedScore(rating: 8.5, format: "POINT_10_DECIMAL"), 8.5)
     }
 
-    // MARK: Anitr 2.6 baseline-adoption regression (JoJo S1E2)
+    // MARK: Nexep 2.6 baseline-adoption regression (JoJo S1E2)
 
     @MainActor
     func testFirstSyncWithoutBaselineAppliesWatchedEpisodes() {

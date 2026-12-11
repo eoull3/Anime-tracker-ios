@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Anime news (Anitr 3.1)
+// MARK: - Anime news (Nexep 3.1)
 //
 // Real headlines from two keyless official RSS feeds, verified
 // live on 2026-12-11:
@@ -68,7 +68,7 @@ struct NewsService {
                 return items
             }
             throw NSError(
-                domain: "AnitrNews", code: failures,
+                domain: "NexepNews", code: failures,
                 userInfo: [NSLocalizedDescriptionKey:
                     "تعذّر جلب الأخبار الحين. تحقق من اتصالك واسحب للتحديث."])
         }
@@ -88,11 +88,11 @@ struct NewsService {
         guard let url = URL(string: feed.url) else { return [] }
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
-        request.setValue("Anitr iOS (RSS reader)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Nexep iOS (RSS reader)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse,
            !(200...299).contains(http.statusCode) {
-            throw NSError(domain: "AnitrNews", code: http.statusCode)
+            throw NSError(domain: "NexepNews", code: http.statusCode)
         }
         let parser = RSSParser(source: feed.source)
         return parser.parse(data)

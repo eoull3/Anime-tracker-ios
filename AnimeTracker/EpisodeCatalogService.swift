@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Episode catalog (Anitr 2.9)
+// MARK: - Episode catalog (Nexep 2.9)
 //
 // Every episode is its own card now, not a number in a grid. This
 // service builds the per-episode data (still image, title, air

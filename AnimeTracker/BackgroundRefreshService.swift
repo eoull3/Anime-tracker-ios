@@ -1,7 +1,7 @@
 import BackgroundTasks
 import Foundation
 
-/// Background refresh for Anitr via `BGAppRefreshTask`.
+/// Background refresh for Nexep via `BGAppRefreshTask`.
 ///
 /// The task syncs Stremio (when linked), refreshes next-episode air
 /// dates from TMDB and rebuilds local notifications, so tracking and

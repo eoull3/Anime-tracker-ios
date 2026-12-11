@@ -1,6 +1,6 @@
 import Foundation
 
-/// «معلومات العمل» (Anitr 2.8): release date, work status,
+/// «معلومات العمل» (Nexep 2.8): release date, work status,
 /// seasons/episodes, studio + producers, main characters with
 /// Japanese voice actors, and director/original creator.
 ///
@@ -49,7 +49,7 @@ struct WorkInfo: Codable, Equatable {
     /// Human-readable source note, e.g. "AniList + TMDB".
     var sourceNote: String?
     /// True when a source identity conflicted with the entry's
-    /// known facts and was rejected (Anitr 3.0): the UI shows
+    /// known facts and was rejected (Nexep 3.0): the UI shows
     /// «غير مؤكد» instead of another work's facts.
     var identityUncertain: Bool? = nil
 
@@ -87,7 +87,7 @@ struct WorkInfoService {
         // TMDB first (stored id): its date/counts are the anchor
         // AniList candidates are validated against. A TMDB result
         // whose episode count is wildly off the entry total is a
-        // different work and is not merged (Anitr 3.0).
+        // different work and is not merged (Nexep 3.0).
         var tmdbDetails: TMDBDetails?
         let key = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !key.isEmpty, let tmdbId = entry.tmdbId {
@@ -246,7 +246,7 @@ struct WorkInfoService {
         var data: DataBox?
     }
 
-    /// AniList identity resolution (Anitr 3.0). The old code took
+    /// AniList identity resolution (Nexep 3.0). The old code took
     /// the single `Media(search:)` hit, which for JoJo was the
     /// 1993 6-episode OVA instead of the 214-episode series.
     /// Now: a stored id is validated against the entry's known

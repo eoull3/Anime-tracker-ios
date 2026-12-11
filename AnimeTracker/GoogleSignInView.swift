@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Sign in with Google block shared by Profile and Settings
-/// (Anitr 3.2): the practical sign-in, since Apple's
+/// (Nexep 3.2): the practical sign-in, since Apple's
 /// entitlement may not survive free SideStore signing. The
 /// Client ID itself is entered once in Settings > advanced.
 struct GoogleSignInSection: View {
@@ -74,16 +74,16 @@ struct GoogleSignInSection: View {
                 }
             }
 
-            Text("تسجيل Google هنا هوية محلية على جهازك فقط: يجيب اسمك وبريدك وصورتك من حسابك لعرضها في ملفك، بدون أي صلاحية على Gmail أو Drive، وبدون خادم Anitr أو مزامنة سحابية. قائمتك ومفضلتك تبقى على جهازك سواء سجّلت أو لا، والتوكنات في Keychain وتتجدد تلقائيًا.")
+            Text("تسجيل Google هنا هوية محلية على جهازك فقط: يجيب اسمك وبريدك وصورتك من حسابك لعرضها في ملفك، بدون أي صلاحية على Gmail أو Drive، وبدون خادم Nexep أو مزامنة سحابية. قائمتك ومفضلتك تبقى على جهازك سواء سجّلت أو لا، والتوكنات في Keychain وتتجدد تلقائيًا.")
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             DisclosureGroup("كيف أنشئ Google Client ID؟") {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("١. من console.cloud.google.com أنشئ مشروعًا جديدًا (أو اختر مشروعك)، ثم افتح Google Auth Platform وأكمل شاشة الموافقة: اسم التطبيق Anitr، والجمهور External، وأضف بريدك كمستخدم تجريبي (Test user) إذا بقي التطبيق بوضع Testing.")
+                    Text("١. من console.cloud.google.com أنشئ مشروعًا جديدًا (أو اختر مشروعك)، ثم افتح Google Auth Platform وأكمل شاشة الموافقة: اسم التطبيق Nexep، والجمهور External، وأضف بريدك كمستخدم تجريبي (Test user) إذا بقي التطبيق بوضع Testing.")
                     Text("٢. من APIs & Services ← Credentials اضغط Create credentials ← OAuth client ID.")
-                    Text("٣. نوع التطبيق: iOS. الاسم: Anitr. ومعرّف الحزمة (Bundle ID) بالضبط: com.ghazoul.animetracker")
+                    Text("٣. نوع التطبيق: iOS. الاسم: Nexep. ومعرّف الحزمة (Bundle ID) بالضبط: com.ghazoul.animetracker")
                     Text("٤. انسخ Client ID (ينتهي بـ .apps.googleusercontent.com) والصقه في الإعدادات ← متقدم ← Google. ما فيه Client Secret لعميل iOS، فلا تشارك أي سر مع أحد.")
                     Text("٥. ارجع هنا واضغط «تسجيل الدخول بـ Google» ووافق في صفحة Google الرسمية. التطبيق ما يشوف كلمة مرورك أبدًا.")
                 }

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// User-chosen accent colour (Anitr 2.7). Stored as a hex string
+/// User-chosen accent colour (Nexep 2.7). Stored as a hex string
 /// in UserDefaults via `Store.accentColorHex`; applied app-wide
 /// through `.tint(...)` in ContentView, so every `Color.accentColor`
 /// (buttons, badges, progress, episode grid, tab bar) follows it.

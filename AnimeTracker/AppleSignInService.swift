@@ -2,10 +2,10 @@ import AuthenticationServices
 import Foundation
 import UIKit
 
-// MARK: - Sign in with Apple (Anitr 3.1)
+// MARK: - Sign in with Apple (Nexep 3.1)
 //
 // Honest scope: this is a *local identity only*. There is no
-// Anitr server and no cloud sync: the Apple user identifier is
+// Nexep server and no cloud sync: the Apple user identifier is
 // kept in the Keychain and the name/email Apple shares (only on
 // the first authorization) in UserDefaults, purely so the app
 // can greet you by name. Signing out clears that local identity
@@ -15,7 +15,7 @@ import UIKit
 // Entitlement honesty: Sign in with Apple normally requires the
 // `com.apple.developer.applesignin` entitlement, which a free
 // Apple ID / SideStore re-signing may not be able to provision.
-// Anitr deliberately does NOT add that entitlement, because an
+// Nexep deliberately does NOT add that entitlement, because an
 // entitlement the signing identity cannot provision can break
 // installation entirely. The button and flow below are the real
 // AuthenticationServices ones; if iOS refuses the authorization
@@ -23,7 +23,7 @@ import UIKit
 // Arabic explanation and the app keeps working as guest.
 
 /// Result of one Apple authorization, already reduced to the
-/// fields Anitr stores locally. `name`/`email` are only present
+/// fields Nexep stores locally. `name`/`email` are only present
 /// on the first authorization for this app, per Apple.
 struct AppleIdentity {
     var userID: String

@@ -264,7 +264,7 @@ struct StremioService {
     ///   episodes 1-4.
     /// - Parameter threshold: playback fraction (0.5...1.0, default
     ///   0.85) at which the current episode counts as watched.
-    ///   User-configurable since Anitr 2.4; clamped here so a bad
+    ///   User-configurable since Nexep 2.4; clamped here so a bad
     ///   setting can never count a merely-opened episode.
     static func watchedEpisodeSet(
         state: StremioState?,
@@ -280,7 +280,7 @@ struct StremioService {
             if isMovie { return [1] }
             // Eye-marked whole series: every known episode counts,
             // even when TMDB total is unknown but Cinemeta lists
-            // the videos (Anitr 2.6).
+            // the videos (Nexep 2.6).
             let regularCount = sortedVideos(videos).filter { ($0.season ?? 1) > 0 }.count
             let known = max(totalEpisodes, regularCount)
             if known > 0 { return Set(1...known) }
@@ -377,7 +377,7 @@ struct StremioService {
         // that list contains this exact season/episode its position
         // among regular videos is the absolute number. TMDB season
         // splits can differ (JoJo parts), and preferring TMDB here
-        // mapped watched episodes to wrong numbers (Anitr 2.6).
+        // mapped watched episodes to wrong numbers (Nexep 2.6).
         let regularVideos = sortedVideos(videos).filter { ($0.season ?? 1) > 0 }
         if let index = regularVideos.firstIndex(where: {
             ($0.season ?? 1) == season && ($0.episodeNumber ?? 0) == episode

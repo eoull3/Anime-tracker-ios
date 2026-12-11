@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Anitr Wrapped (Anitr 2.9)
+// MARK: - Nexep Wrapped (Nexep 2.9)
 //
 // Yearly summary card: episodes, hours split anime/films,
 // podium of most-watched anime and film (same podium as the
@@ -26,7 +26,7 @@ struct WrappedData {
 
     var shareText: String {
         var lines: [String] = []
-        lines.append("Anitr Wrapped \(year) 🎉")
+        lines.append("Nexep Wrapped \(year) 🎉")
         lines.append("حلقات أنمي شاهدتها: \(animeEpisodes)")
         lines.append("أفلام شاهدتها: \(movieWatches)")
         lines.append("مجموع ساعات المشاهدة: \(MonthlySummaryData.formatMinutes(totalMinutes)) (أنمي \(MonthlySummaryData.formatMinutes(animeMinutes)) + أفلام \(MonthlySummaryData.formatMinutes(movieMinutes)))")
@@ -192,7 +192,7 @@ struct WrappedView: View {
                 .onChange(of: year) { _ in shareImage = nil }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Anitr Wrapped \(year)")
+                    Text("Nexep Wrapped \(year)")
                         .font(.largeTitle.bold())
                     Text("سنتك مع الأنمي في بطاقة وحدة. الأحداث التاريخية المستوردة مستبعدة، فالأرقام من مشاهداتك الفعلية المسجلة فقط.")
                         .font(.subheadline)
@@ -242,7 +242,7 @@ struct WrappedView: View {
                         ShareLink(
                             item: shareImage,
                             preview: SharePreview(
-                                "Anitr Wrapped \(year)", image: shareImage)
+                                "Nexep Wrapped \(year)", image: shareImage)
                         ) {
                             Label("مشاركة البطاقة كصورة", systemImage: "photo")
                                 .font(.headline)
@@ -338,7 +338,7 @@ private struct WrappedShareCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Anitr Wrapped \(data.year)")
+            Text("Nexep Wrapped \(data.year)")
                 .font(.largeTitle.bold())
                 .foregroundColor(.white)
             Text("\(data.animeEpisodes) حلقة أنمي • \(data.movieWatches) فيلم")
@@ -365,7 +365,7 @@ private struct WrappedShareCard: View {
                 .font(.subheadline)
                 .foregroundColor(.white.opacity(0.85))
             Spacer()
-            Text("Anitr")
+            Text("Nexep")
                 .font(.headline.bold())
                 .foregroundColor(.white.opacity(0.85))
         }

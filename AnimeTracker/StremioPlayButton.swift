@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Stremio deep links (Anitr 2.5)
+// MARK: - Stremio deep links (Nexep 2.5)
 //
 // Link format is documented officially in the Stremio addon SDK
 // (docs/deep-links.md):
@@ -98,7 +98,7 @@ enum StremioDeepLink {
     /// non-empty, non-temporary `stremioId`, otherwise the
     /// AniList/MAL provider id (`anilist:123` / `mal:123`, which
     /// Stremio anime addons resolve), otherwise nil (search).
-    /// Anitr 2.8: entries imported from AniList/MAL or added from
+    /// Nexep 2.8: entries imported from AniList/MAL or added from
     /// Discover often have no IMDb/Stremio id, and used to fall
     /// back to title search even though a usable id existed.
     static func resolvedId(for entry: AnimeEntry) -> String? {
@@ -129,7 +129,7 @@ enum StremioDeepLink {
         return URL(string: path) ?? searchURL(query: searchQuery(for: entry))
     }
 
-    /// Deep link to one specific episode (Anitr 2.9 episode
+    /// Deep link to one specific episode (Nexep 2.9 episode
     /// cards). IMDb ids use season:episode (season 0 = specials);
     /// provider ids (anilist:/mal:/kitsu:) use absolute numbering,
     /// so a special without an absolute number opens the detail
@@ -300,7 +300,7 @@ struct StremioPlayButton: View {
     }
 }
 
-/// Compact «شغّل» button for one episode card (Anitr 2.9): opens
+/// Compact «شغّل» button for one episode card (Nexep 2.9): opens
 /// exactly that episode in Stremio, with the same id enrichment
 /// and search/web fallbacks as `StremioPlayButton`.
 struct StremioEpisodePlayButton: View {

@@ -238,7 +238,7 @@ struct FriendsView: View {
             Text("استيراد قائمة صديق")
                 .font(.title3.bold())
 
-            Text("اختر ملف JSON اللي أرسله لك صديقك من Anitr، وبتظهر المقارنة تحت على طول. الاستيراد ما يغيّر قائمتك.")
+            Text("اختر ملف JSON اللي أرسله لك صديقك من Nexep، وبتظهر المقارنة تحت على طول. الاستيراد ما يغيّر قائمتك.")
                 .font(.subheadline)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -321,7 +321,7 @@ struct FriendsView: View {
                 return
             }
             guard let decoded = Self.decodeImportedList(from: data) else {
-                importError = "هذا الملف ما يبدو قائمة Anitr صالحة. اطلب من صديقك يصدّر قائمته من جديد."
+                importError = "هذا الملف ما يبدو قائمة Nexep صالحة. اطلب من صديقك يصدّر قائمته من جديد."
                 return
             }
             guard !decoded.entries.isEmpty else {

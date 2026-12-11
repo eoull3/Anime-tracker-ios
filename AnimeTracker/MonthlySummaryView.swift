@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Monthly summary data («وش تابعت هذا الشهر», Anitr 2.7;
+// MARK: - Monthly summary data («وش تابعت هذا الشهر», Nexep 2.7;
 // podium redesign in 2.8)
 
 /// One work on the monthly podium: how much of it was watched in
@@ -38,7 +38,7 @@ struct MonthlyTopWork: Identifiable {
 /// One month of watching, computed from the per-episode history.
 /// Historical imports are excluded (as in 2.3 stats) so importing
 /// a library never inflates the current month. Anime series and
-/// anime films are counted separately (Anitr 2.8 podium).
+/// anime films are counted separately (Nexep 2.8 podium).
 struct MonthlySummaryData {
     let monthStart: Date
     /// All watch events in the month (episodes + film watches).
@@ -255,7 +255,7 @@ struct MonthlySummaryData {
 
     var shareText: String {
         var lines: [String] = []
-        lines.append("وش تابعت في \(monthTitle) مع Anitr")
+        lines.append("وش تابعت في \(monthTitle) مع Nexep")
         lines.append("حلقات أنمي شاهدتها: \(animeEpisodes)")
         lines.append("أفلام شاهدتها: \(movieWatches)")
         lines.append("مجموع ساعات المشاهدة: \(hoursText) (أنمي \(animeHoursText) + أفلام \(movieHoursText))")
@@ -449,7 +449,7 @@ struct MonthlySummaryCard: View {
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Anitr")
+            Text("Nexep")
                 .font(.caption.bold())
                 .foregroundColor(accent)
         }
