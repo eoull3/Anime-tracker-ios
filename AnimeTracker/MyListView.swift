@@ -43,9 +43,9 @@ private enum ListSort: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-// MARK: - My list
+// MARK: - Full list (lives in the profile now)
 
-struct MyListView: View {
+struct FullListView: View {
     @EnvironmentObject private var store: Store
     /// Optional: jump to Settings (passed through to Discover).
     var onOpenSettings: (() -> Void)? = nil
@@ -56,12 +56,6 @@ struct MyListView: View {
 
     private var isDefaultView: Bool {
         filter == .all && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    /// Anime currently being watched, most recently watched first.
-    /// Hidden entries are excluded everywhere except their filter.
-    private var continueWatching: [AnimeEntry] {
-        sorted(store.visibleEntries.filter { $0.status == .watching })
     }
 
     private var filteredEntries: [AnimeEntry] {
@@ -134,38 +128,33 @@ struct MyListView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if store.entries.isEmpty {
-                    emptyState
-                } else {
-                    listContent
-                }
+        Group {
+            if store.entries.isEmpty {
+                emptyState
+            } else {
+                listContent
             }
-            .navigationTitle("قائمتي")
-            .searchable(text: $searchText, prompt: "ابحث في قائمتك")
-            .sheet(isPresented: $showingDiscover) {
-                DiscoverView(onOpenSettings: onOpenSettings)
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingDiscover = true
-                    } label: {
-                        Label("بحث وإضافة أنمي", systemImage: "plus.magnifyingglass")
-                    }
-                }
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Picker("الترتيب", selection: $sort) {
-                            ForEach(ListSort.allCases) { option in
-                                Text(option.rawValue).tag(option)
-                            }
+        }
+        .navigationTitle("قائمتي")
+        .searchable(text: $searchText, prompt: "ابحث في قائمتك")
+        .sheet(isPresented: $showingDiscover) {
+            DiscoverView(onOpenSettings: onOpenSettings)
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    Picker("الترتيب", selection: $sort) {
+                        ForEach(ListSort.allCases) { option in
+                            Text(option.rawValue).tag(option)
                         }
-                    } label: {
-                        Label("الترتيب: \(sort.rawValue)", systemImage: "arrow.up.arrow.down")
-                            .font(.footnote)
                     }
+                } label: {
+                    Label("الترتيب: \(sort.rawValue)", systemImage: "arrow.up.arrow.down")
+                }
+                Button {
+                    showingDiscover = true
+                } label: {
+                    Label("بحث وإضافة أنمي", systemImage: "plus.magnifyingglass")
                 }
             }
         }
@@ -261,22 +250,6 @@ struct MyListView: View {
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
 
-            if isDefaultView && !continueWatching.isEmpty {
-                Section {
-                    ForEach(continueWatching) { entry in
-                        ContinueCard(entry: entry)
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                    }
-                    .onDelete { offsets in
-                        store.delete(atOffsets: offsets, in: continueWatching)
-                    }
-                } header: {
-                    sectionHeader("أكمل المشاهدة")
-                }
-            }
-
             Section {
                 if filteredEntries.isEmpty {
                     Text(filter == .hidden
@@ -367,6 +340,101 @@ struct MyListView: View {
             .clipShape(Capsule())
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Continue watching (the «المتابعة» tab)
+
+struct MyListView: View {
+    @EnvironmentObject private var store: Store
+
+    /// Anime currently being watched, most recently watched first.
+    private var watching: [AnimeEntry] {
+        store.visibleEntries
+            .filter { $0.status == .watching }
+            .sorted {
+                let left = $0.lastWatched ?? .distantPast
+                let right = $1.lastWatched ?? .distantPast
+                if left != right { return left > right }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if watching.isEmpty {
+                    emptyState
+                } else {
+                    content
+                }
+            }
+            .navigationTitle("متابعة المشاهدة")
+        }
+    }
+
+    private var content: some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("عندك \(watching.count) أنمي تتابعه الآن.")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                    if let recovery = store.dataRecoveryMessage {
+                        Label(recovery, systemImage: "externaldrive.badge.checkmark")
+                            .font(.footnote)
+                            .foregroundColor(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+
+            Section {
+                ForEach(watching) { entry in
+                    ContinueCard(entry: entry)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                }
+                .onDelete { offsets in
+                    store.delete(atOffsets: offsets, in: watching)
+                }
+            }
+        }
+        .listStyle(.plain)
+        .refreshable {
+            await store.syncStremio()
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "play.tv.fill")
+                .font(.system(size: 56))
+                .foregroundColor(Color.accentColor)
+            Text("ما عندك شي تتابعه الحين")
+                .font(.title3.bold())
+            Text(store.entries.isEmpty
+                 ? "قائمتك فارغة. من «الملف الشخصي» ‹ «قائمتي» تقدر تبحث وتضيف أنمي، أو اربط Stremio من الإعدادات وتنزل مشاهداتك هنا تلقائيًا."
+                 : "ما فيه أنمي بحالة «أشاهده». غيّر حالة أي عمل من قائمتك في الملف الشخصي وبيظهر هنا.")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+            if store.stremioSyncing {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("جارٍ المزامنة مع Stremio…")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 32)
     }
 }
 

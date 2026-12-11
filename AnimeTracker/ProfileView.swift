@@ -218,6 +218,13 @@ struct ProfileView: View {
 
     @State private var pickerTarget: ProfileImageTarget?
     @State private var showingEdit = false
+    @State private var showingDiscover = false
+    /// Set to true (from Home / Discover) to push Settings.
+    @Binding private var settingsRequested: Bool
+
+    init(settingsRequested: Binding<Bool> = .constant(false)) {
+        _settingsRequested = settingsRequested
+    }
 
     private let favoriteColumns = [
         GridItem(.flexible(), spacing: 14),
@@ -232,17 +239,19 @@ struct ProfileView: View {
                 identitySection
                 statsCards
                 monthlyCard
+                myListSection
                 achievementsSection
                 favoritesSection
                 moreSection
-                googleSection
-                appleSection
             }
             .padding(.bottom, 28)
         }
         .ignoresSafeArea(edges: .top)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(isPresented: $settingsRequested) {
+            SettingsView()
+        }
         .sheet(item: $pickerTarget) { target in
             NavigationStack {
                 ProfileImagePickerView(target: target)
@@ -653,15 +662,6 @@ struct ProfileView: View {
                 Divider().padding(.leading, 64)
                 moreLink(title: "قوائمي", subtitle: "قوائم مخصصة ومشاركتها",
                          icon: "list.bullet.rectangle.fill", color: .teal) { CustomListsView() }
-                Divider().padding(.leading, 64)
-                moreLink(title: "الأصدقاء", subtitle: "تصدير واستيراد ومقارنة القوائم",
-                         icon: "person.2.fill", color: .blue) { FriendsView() }
-                Divider().padding(.leading, 64)
-                moreLink(title: "الأخبار", subtitle: "أخبار الأنمي وأخبار أعمالك",
-                         icon: "newspaper.fill", color: .pink) { NewsView() }
-                Divider().padding(.leading, 64)
-                moreLink(title: "الإعدادات", subtitle: "الربط والمزامنة والمظهر والنسخ الاحتياطي",
-                         icon: "gearshape.fill", color: .gray) { SettingsView() }
             }
             .background(Color.secondary.opacity(0.08))
             .cornerRadius(18)
@@ -676,57 +676,74 @@ struct ProfileView: View {
         NavigationLink {
             destination()
         } label: {
-            HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.headline)
-                    .foregroundColor(.white)
-                    .frame(width: 40, height: 40)
-                    .background(color, in: RoundedRectangle(cornerRadius: 11))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.body.weight(.semibold))
-                        .foregroundColor(.primary)
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Image(systemName: "chevron.left")
-                    .font(.caption.bold())
-                    .foregroundColor(.secondary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
+            moreRowLabel(title: title, subtitle: subtitle, icon: icon,
+                         color: color, chevron: "chevron.left")
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: Google + Apple
-
-    private var googleSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("حساب Google", systemImage: "person.crop.circle.badge.checkmark")
-                .font(.title3.bold())
-            GoogleSignInSection()
+    private func moreRowLabel(
+        title: String, subtitle: String, icon: String, color: Color,
+        chevron: String?
+    ) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.headline)
+                .foregroundColor(.white)
+                .frame(width: 40, height: 40)
+                .background(color, in: RoundedRectangle(cornerRadius: 11))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(.primary)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if let chevron {
+                Image(systemName: chevron)
+                    .font(.caption.bold())
+                    .foregroundColor(.secondary)
+            }
         }
-        .padding(16)
-        .background(Color.secondary.opacity(0.08))
-        .cornerRadius(18)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
     }
 
-    private var appleSection: some View {
+    // MARK: My list (the full list + discover now live in the profile)
+
+    private var myListSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("حساب Apple", systemImage: "apple.logo")
+            Text("قائمتي")
                 .font(.title3.bold())
-            AppleSignInSection()
+            VStack(spacing: 0) {
+                moreLink(title: "كل قائمتي",
+                         subtitle: "\(store.visibleEntries.count) عمل • بحث وفلاتر وترتيب",
+                         icon: "play.rectangle.fill", color: Color.accentColor) {
+                    FullListView(onOpenSettings: { settingsRequested = true })
+                }
+                Divider().padding(.leading, 64)
+                Button {
+                    showingDiscover = true
+                } label: {
+                    moreRowLabel(title: "اكتشف وأضف أنمي",
+                                 subtitle: "ابحث وتصفح الأكثر رواجًا",
+                                 icon: "plus.magnifyingglass", color: .green,
+                                 chevron: nil)
+                }
+                .buttonStyle(.plain)
+            }
+            .background(Color.secondary.opacity(0.08))
+            .cornerRadius(18)
         }
-        .padding(16)
-        .background(Color.secondary.opacity(0.08))
-        .cornerRadius(18)
         .padding(.horizontal, 16)
+        .sheet(isPresented: $showingDiscover) {
+            DiscoverView(onOpenSettings: { settingsRequested = true })
+                .environmentObject(store)
+        }
     }
 }
 
@@ -768,11 +785,10 @@ private struct EditProfileView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
-            Section("حساب Google") {
-                GoogleSignInSection()
-            }
-            Section("حساب Apple (خيار ثانوي)") {
-                AppleSignInSection()
+            Section {
+                Text("تسجيل الدخول بـ Google أو Apple صار في الإعدادات ‹ الحساب.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
             }
         }
         .navigationTitle("تعديل الملف الشخصي")

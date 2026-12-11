@@ -8,6 +8,8 @@ struct ContentView: View {
     /// سادة (3.2): الإحصائيات والقوائم والأصدقاء والإعدادات
     /// روابط مصممة داخل الملف الشخصي، و«اكتشف» من «قائمتي».
     @State private var selectedTab = 0
+    /// Pushes Settings inside the profile tab (from Home / Discover).
+    @State private var settingsRequested = false
 
     private var colorScheme: ColorScheme? {
         switch store.appearanceMode {
@@ -33,16 +35,16 @@ struct ContentView: View {
 
     var body: some View {
         TabView(selection: tabSelection) {
-            HomeView(onOpenSettings: { selectedTab = 4 },
+            HomeView(onOpenSettings: { selectedTab = 4; settingsRequested = true },
                      onOpenSchedule: { selectedTab = 2 })
                 .tabItem {
                     Label("الرئيسية", systemImage: "house.fill")
                 }
                 .tag(0)
 
-            MyListView(onOpenSettings: { selectedTab = 4 })
+            MyListView()
                 .tabItem {
-                    Label("قائمتي", systemImage: "play.rectangle.fill")
+                    Label("المتابعة", systemImage: "play.rectangle.fill")
                 }
                 .tag(1)
 
@@ -59,7 +61,7 @@ struct ContentView: View {
                 .tag(3)
 
             NavigationStack {
-                ProfileView()
+                ProfileView(settingsRequested: $settingsRequested)
             }
             .tabItem {
                 Label("الملف الشخصي", systemImage: "person.crop.circle.fill")
