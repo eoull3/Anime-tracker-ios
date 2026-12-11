@@ -39,7 +39,7 @@ struct MyListView: View {
                     listContent
                 }
             }
-            .navigationTitle("متابعة أنمي")
+            .navigationTitle("Anitr")
             .searchable(text: $searchText, prompt: "ابحث في قائمتك")
         }
     }

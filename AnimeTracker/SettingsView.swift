@@ -274,7 +274,7 @@ struct SettingsView: View {
     private var aboutSection: some View {
         Section("حول التطبيق") {
             HStack {
-                Text("متابعة أنمي")
+                Text("Anitr")
                 Spacer()
                 Text("الإصدار 1.0")
                     .foregroundColor(.secondary)
