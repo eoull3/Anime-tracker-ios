@@ -602,6 +602,6 @@ final class SeasonScheduleModel: ObservableObject {
                 coverURL: media.coverImage?.large.flatMap { URL(string: $0) },
                 pageURL: media.siteUrl.flatMap { URL(string: $0) })
         }
-        return (slots, box.pageInfo.hasNextPage ?? false)
+        return (slots, box.page.pageInfo.hasNextPage ?? false)
     }
 }
