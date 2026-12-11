@@ -60,6 +60,7 @@ struct HomeView: View {
     @State private var showingProfile = false
     @State private var showingUpcoming = false
     @State private var revealedShieldIds: Set<UUID> = []
+    @StateObject private var discover = HomeDiscoverModel()
 
     // MARK: Derived data
 
@@ -268,51 +269,16 @@ struct HomeView: View {
                             trendingSection
                         }
                     } else {
-                        if store.isHomeSectionVisible("tonight") {
-                            SmartQueueSection()
-                        }
+                        // Cleaned up: only «أكمل المشاهدة» + «رائج هالموسم».
                         if store.isHomeSectionVisible("continue"), !continueEntries.isEmpty {
                             continueSection
-                        }
-                        if store.isHomeSectionVisible("rating"), !awaitingRating.isEmpty {
-                            ratingSection
-                        }
-                        if store.isHomeSectionVisible("weekly"),
-                           weekDays.contains(where: { !$0.items.isEmpty }) {
-                            weeklySection
-                        }
-                        if store.isHomeSectionVisible("watchlist"), !plannedNotStarted.isEmpty {
-                            watchlistSection
-                        }
-                        if store.isHomeSectionVisible("recent"), !recentItems.isEmpty {
-                            recentSection
-                        }
-                        if store.isHomeSectionVisible("upcoming"), !upcomingItems.isEmpty {
-                            upcomingSection
-                        }
-                        if store.isHomeSectionVisible("favorites"), !favoriteEntries.isEmpty {
-                            favoritesSection
-                        }
-                        if store.isHomeSectionVisible("monthly") {
-                            monthlySection
-                        }
-                        if store.isHomeSectionVisible("recommendations"),
-                           !store.recommendations.isEmpty || store.recommendationsLoading {
-                            recommendationsSection
                         }
                         if store.isHomeSectionVisible("trending"), !trendingShows.isEmpty {
                             trendingSection
                         }
-                        if store.isHomeSectionVisible("completed"), !completedRecently.isEmpty {
-                            completedSection
-                        }
-                        if store.isHomeSectionVisible("planned"), !plannedNotStarted.isEmpty {
-                            plannedSection
-                        }
-                        if store.isHomeSectionVisible("stale"), !staleEntries.isEmpty {
-                            staleSection
-                        }
                     }
+
+                    discoverSections
                 }
                 .padding()
             }
@@ -332,10 +298,11 @@ struct HomeView: View {
             }
             .refreshable {
                 await store.syncStremio()
+                await discover.load(force: true)
             }
             .task {
-                await store.loadRecommendations()
                 await store.loadTrendingAnime()
+                await discover.load()
             }
             .sheet(item: $correctionEntry) { entry in
                 NavigationStack {
@@ -1349,6 +1316,111 @@ struct HomeView: View {
         .frame(width: 128, alignment: .leading)
     }
 
+    // MARK: - Discover rows (AniList, no key needed)
+
+    @ViewBuilder
+    private var discoverSections: some View {
+        if !discover.popular.isEmpty {
+            discoverRow("الأكثر شعبية", systemImage: "chart.line.uptrend.xyaxis", items: discover.popular)
+        }
+        if !discover.fresh.isEmpty {
+            discoverRow("جديد", systemImage: "sparkles", items: discover.fresh)
+        }
+        if !discover.top.isEmpty {
+            discoverRow("أفضل 10 على مدى التاريخ", systemImage: "trophy.fill", items: discover.top, ranked: true)
+        }
+        if discover.loading && discover.popular.isEmpty {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("نجيب لك الأقسام…")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            }
+        } else if discover.failed && discover.popular.isEmpty {
+            Button {
+                Task { await discover.load(force: true) }
+            } label: {
+                Label("تعذّر تحميل الأقسام، اضغط للمحاولة", systemImage: "arrow.clockwise")
+                    .font(.footnote.bold())
+            }
+        }
+    }
+
+    private func discoverRow(
+        _ title: String,
+        systemImage: String,
+        items: [HomeALItem],
+        ranked: Bool = false
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(title, systemImage: systemImage)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        discoverCard(item, rank: ranked ? index + 1 : nil)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func discoverCard(_ item: HomeALItem, rank: Int?) -> some View {
+        let card = VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .topLeading) {
+                AsyncImage(url: item.coverURL) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .scaledToFill()
+                    case .failure:
+                        recommendationPlaceholder
+                    case .empty:
+                        ZStack {
+                            recommendationPlaceholder
+                            ProgressView()
+                        }
+                    @unknown default:
+                        recommendationPlaceholder
+                    }
+                }
+                .frame(width: 128, height: 182)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                if let rank {
+                    Text("\(rank)")
+                        .font(.subheadline.weight(.heavy))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.accentColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .padding(6)
+                }
+            }
+
+            Text(item.displayTitle)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            if let score = item.averageScore, score > 0 {
+                Label(String(format: "%.1f", Double(score) / 10.0), systemImage: "star.fill")
+                    .font(.caption)
+                    .foregroundColor(.yellow)
+            }
+        }
+        .frame(width: 128, alignment: .leading)
+
+        if let url = item.pageURL {
+            Link(destination: url) { card }
+                .buttonStyle(.plain)
+        } else {
+            card
+        }
+    }
+
     // MARK: - Helpers
 
     private func sectionHeader(_ title: String, systemImage: String) -> some View {
@@ -1385,4 +1457,100 @@ struct HomeView: View {
         formatter.timeStyle = .none
         return formatter
     }()
+}
+
+
+// MARK: - AniList discover rows (Anitr home)
+
+struct HomeALItem: Identifiable, Decodable {
+    struct Title: Decodable {
+        let romaji: String?
+        let english: String?
+    }
+    struct Cover: Decodable {
+        let large: String?
+    }
+
+    let id: Int
+    let title: Title
+    let coverImage: Cover?
+    let averageScore: Int?
+    let siteUrl: String?
+
+    var displayTitle: String { title.english ?? title.romaji ?? "—" }
+    var coverURL: URL? { coverImage?.large.flatMap { URL(string: $0) } }
+    var pageURL: URL? { siteUrl.flatMap { URL(string: $0) } }
+}
+
+@MainActor
+final class HomeDiscoverModel: ObservableObject {
+    @Published var popular: [HomeALItem] = []
+    @Published var fresh: [HomeALItem] = []
+    @Published var top: [HomeALItem] = []
+    @Published var loading = false
+    @Published var failed = false
+
+    private var loadedAt: Date?
+
+    private struct Page: Decodable { let media: [HomeALItem] }
+    private struct DataBox: Decodable {
+        let popular: Page
+        let fresh: Page
+        let top: Page
+    }
+    private struct Response: Decodable { let data: DataBox? }
+
+    private static let query = """
+    query {
+      popular: Page(perPage: 12) {
+        media(type: ANIME, sort: POPULARITY_DESC, isAdult: false) { ...F }
+      }
+      fresh: Page(perPage: 12) {
+        media(type: ANIME, status: RELEASING, sort: START_DATE_DESC, isAdult: false) { ...F }
+      }
+      top: Page(perPage: 10) {
+        media(type: ANIME, sort: SCORE_DESC, isAdult: false) { ...F }
+      }
+    }
+    fragment F on Media {
+      id
+      title { romaji english }
+      coverImage { large }
+      averageScore
+      siteUrl
+    }
+    """
+
+    func load(force: Bool = false) async {
+        if !force, let loadedAt, !popular.isEmpty,
+           Date().timeIntervalSince(loadedAt) < 60 * 60 {
+            return
+        }
+        guard !loading else { return }
+        loading = true
+        failed = false
+        defer { loading = false }
+
+        guard let url = URL(string: "https://graphql.anilist.co") else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["query": Self.query])
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let decoded = try JSONDecoder().decode(Response.self, from: data)
+            guard let box = decoded.data else {
+                failed = true
+                return
+            }
+            popular = box.popular.media
+            fresh = box.fresh.media
+            top = box.top.media
+            loadedAt = Date()
+        } catch {
+            failed = true
+        }
+    }
 }
