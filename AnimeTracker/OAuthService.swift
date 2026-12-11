@@ -1,6 +1,14 @@
 import AuthenticationServices
+import CryptoKit
 import Foundation
 import UIKit
+
+/// Tokens returned by Trakt's OAuth token endpoint (Anitr 2.9).
+struct TraktTokens {
+    var accessToken: String
+    var refreshToken: String?
+    var expiresAt: Date?
+}
 
 /// Tokens returned by MyAnimeList's OAuth token endpoint.
 struct MALTokens {
@@ -48,6 +56,7 @@ enum OAuthError: Error, Equatable, LocalizedError {
 final class OAuthService: NSObject {
     static let malRedirectURI = "anitr://oauth/mal"
     static let anilistRedirectURI = "anitr://oauth/anilist"
+    static let traktRedirectURI = "anitr://oauth/trakt"
 
     private var session: ASWebAuthenticationSession?
     private let presentationProvider = OAuthPresentationProvider()
@@ -205,6 +214,116 @@ final class OAuthService: NSObject {
         return token
     }
 
+
+    // MARK: - Trakt (Anitr 2.9)
+
+    /// Authorization code + PKCE (S256), no client secret, per
+    /// Trakt's current developer docs (developer.trakt.tv/docs/
+    /// pkce): the secret is deprecated for user sign-in and must
+    /// never ship in a mobile app. Trakt recommends https
+    /// Universal Links over custom schemes; Anitr has no domain,
+    /// so it uses `anitr://oauth/trakt` (register exactly this
+    /// redirect URI in the user's Trakt API app) — PKCE still
+    /// protects the code if another app intercepts the scheme.
+    func loginTrakt(clientId: String) async throws -> TraktTokens {
+        let clientId = clientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clientId.isEmpty else {
+            throw OAuthError.invalidClientId(service: "Trakt")
+        }
+        let verifier = Self.randomString(length: 64)
+        let state = Self.randomString(length: 32)
+        var components = URLComponents(string: "https://auth.trakt.tv/oauth/authorize")!
+        components.queryItems = [
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "client_id", value: clientId),
+            URLQueryItem(name: "redirect_uri", value: Self.traktRedirectURI),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "code_challenge", value: Self.pkceChallenge(for: verifier)),
+            URLQueryItem(name: "code_challenge_method", value: "S256")
+        ]
+        guard let url = components.url else {
+            throw OAuthError.couldNotStart(service: "Trakt")
+        }
+        let callback = try await authenticate(url: url, callbackScheme: "anitr", service: "Trakt")
+        let query = Self.queryItems(of: callback)
+        if let error = query["error"], !error.isEmpty {
+            throw OAuthError.server(service: "Trakt", message: error)
+        }
+        guard query["state"] == state else {
+            throw OAuthError.stateMismatch
+        }
+        guard let code = query["code"], !code.isEmpty else {
+            throw OAuthError.invalidCallback(service: "Trakt")
+        }
+        return try await traktTokenRequest(body: [
+            "code": code,
+            "client_id": clientId,
+            "redirect_uri": Self.traktRedirectURI,
+            "grant_type": "authorization_code",
+            "code_verifier": verifier
+        ])
+    }
+
+    /// Refresh tokens are single-use: the response carries a new
+    /// pair and the old refresh token is invalidated immediately.
+    func refreshTrakt(clientId: String, refreshToken: String) async throws -> TraktTokens {
+        let clientId = clientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clientId.isEmpty else {
+            throw OAuthError.invalidClientId(service: "Trakt")
+        }
+        return try await traktTokenRequest(body: [
+            "refresh_token": refreshToken,
+            "client_id": clientId,
+            "redirect_uri": Self.traktRedirectURI,
+            "grant_type": "refresh_token"
+        ])
+    }
+
+    private func traktTokenRequest(body: [String: String]) async throws -> TraktTokens {
+        let url = URL(string: "https://auth.trakt.tv/oauth/token")!
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw OAuthError.network(service: "Trakt")
+        }
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(statusCode) else {
+            let serverError = try? JSONDecoder().decode(
+                TraktOAuthErrorResponse.self, from: data)
+            let detail = serverError?.errorDescription ?? serverError?.error
+            throw OAuthError.server(
+                service: "Trakt",
+                message: detail ?? "رمز الخطأ \(statusCode). تأكد من Client ID وأن Redirect URI المسجل هو \(Self.traktRedirectURI).")
+        }
+        guard let decoded = try? JSONDecoder().decode(TraktTokenResponse.self, from: data),
+              !decoded.accessToken.isEmpty else {
+            throw OAuthError.invalidCallback(service: "Trakt")
+        }
+        return TraktTokens(
+            accessToken: decoded.accessToken,
+            refreshToken: decoded.refreshToken,
+            expiresAt: decoded.expiresIn.map {
+                Date().addingTimeInterval(TimeInterval($0))
+            })
+    }
+
+    /// Base64url(SHA-256(verifier)) without padding (S256).
+    private static func pkceChallenge(for verifier: String) -> String {
+        let digest = SHA256.hash(data: Data(verifier.utf8))
+        return Data(digest)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
     // MARK: - Web authentication session
 
     private func authenticate(url: URL, callbackScheme: String, service: String) async throws -> URL {
@@ -317,4 +436,26 @@ private struct MALOAuthErrorResponse: Decodable {
     var error: String?
     var message: String?
     var hint: String?
+}
+
+private struct TraktTokenResponse: Decodable {
+    var accessToken: String
+    var refreshToken: String?
+    var expiresIn: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token"
+        case refreshToken = "refresh_token"
+        case expiresIn = "expires_in"
+    }
+}
+
+private struct TraktOAuthErrorResponse: Decodable {
+    var error: String?
+    var errorDescription: String?
+
+    enum CodingKeys: String, CodingKey {
+        case error
+        case errorDescription = "error_description"
+    }
 }

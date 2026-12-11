@@ -17,6 +17,8 @@ struct ExternalSyncOutcome {
     var seasonMappings: [UUID: [ExternalSeasonMapping]] = [:]
     var anilistFingerprints: [UUID: String] = [:]
     var malFingerprints: [UUID: String] = [:]
+    /// Remote progress higher than local (Anitr 2.9).
+    var conflicts: [ProgressConflict] = []
 }
 
 /// One AniList/MyAnimeList entry (one season/cour), unified.
@@ -172,11 +174,15 @@ struct ExternalSyncService {
 
         let allocations = allocate(entry: entry, chain: chain, outcome: &outcome)
         var uploaded = 0
+        var remoteProgressTotal = 0
+        var sawRemoteState = false
         for allocation in allocations {
             let remote = try? await fetchRemoteState(kind: kind, token: token, mediaId: allocation.media.id)
             var progress = allocation.progress
             var status = allocation.status
             if let remote {
+                sawRemoteState = true
+                remoteProgressTotal += max(0, remote.progress)
                 if remote.progress > progress {
                     outcome.warnings.append(
                         "«\(entry.title)» موسم \(allocation.index + 1): تقدم \(kind.label) (\(remote.progress)) أعلى من المحلي (\(progress))، أبقينا الأعلى")
@@ -210,6 +216,14 @@ struct ExternalSyncService {
             )
             uploaded += 1
             await pause()
+        }
+        if sawRemoteState, remoteProgressTotal > entry.watchedEpisodes {
+            outcome.conflicts.append(ProgressConflict(
+                entryId: entry.id,
+                title: entry.title,
+                service: kind.label,
+                localProgress: entry.watchedEpisodes,
+                remoteProgress: remoteProgressTotal))
         }
         return uploaded
     }

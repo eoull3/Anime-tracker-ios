@@ -50,6 +50,7 @@ struct HomeView: View {
     var onOpenSettings: () -> Void = {}
 
     @State private var correctionEntry: AnimeEntry?
+    @State private var revealedShieldIds: Set<UUID> = []
 
     // MARK: Derived data
 
@@ -169,12 +170,19 @@ struct HomeView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
+                    if !store.progressConflicts.isEmpty {
+                        conflictSection
+                    }
+
                     if store.visibleEntries.isEmpty {
                         emptyState
                         if store.isHomeSectionVisible("trending"), !trendingShows.isEmpty {
                             trendingSection
                         }
                     } else {
+                        if store.isHomeSectionVisible("tonight") {
+                            SmartQueueSection()
+                        }
                         if store.isHomeSectionVisible("continue"), !continueEntries.isEmpty {
                             continueSection
                         }
@@ -325,6 +333,53 @@ struct HomeView: View {
         .padding(.horizontal, 16)
     }
 
+    // MARK: - Progress conflicts (Anitr 2.9)
+
+    private var conflictSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("تعارض تقدم", systemImage: "exclamationmark.triangle.fill")
+            ForEach(store.progressConflicts) { conflict in
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("«\(conflict.title)»: تقدم \(conflict.service) (\(conflict.remoteProgress) حلقة) أعلى من المحلي (\(conflict.localProgress)).")
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("اعتماد الأعلى يعلّم الحلقات حتى الرقم الأعلى، بدون إعادة أي حلقة أزلتها يدويًا وبدون تغيير حالتك اليدوية.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    HStack(spacing: 10) {
+                        Button {
+                            store.adoptRemoteProgress(conflict)
+                        } label: {
+                            Label("اعتماد الأعلى (\(conflict.remoteProgress))", systemImage: "checkmark.circle.fill")
+                                .font(.footnote.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(Color.accentColor)
+                                .foregroundColor(.white)
+                                .cornerRadius(10)
+                        }
+                        .buttonStyle(.plain)
+                        Button {
+                            store.keepLocalProgress(conflict)
+                        } label: {
+                            Label("إبقاء المحلي (\(conflict.localProgress))", systemImage: "hand.raised.fill")
+                                .font(.footnote.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(Color.secondary.opacity(0.18))
+                                .foregroundColor(.primary)
+                                .cornerRadius(10)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(14)
+                .background(Color.orange.opacity(0.12))
+                .cornerRadius(16)
+            }
+        }
+    }
+
     // MARK: - Recently tracked
 
     private var recentSection: some View {
@@ -374,6 +429,32 @@ struct HomeView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("تصحيح مطابقة \(item.entry.title)")
+
+                        VStack(spacing: 6) {
+                            Button {
+                                store.undoTrackedEpisode(
+                                    entryId: item.entry.id,
+                                    episode: item.event.episode)
+                            } label: {
+                                Image(systemName: "arrow.uturn.backward.circle.fill")
+                                    .font(.title3)
+                                    .foregroundColor(.orange)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("إلغاء تعليم الحلقة \(item.event.episode)")
+                            Button {
+                                if let fresh = store.entry(id: item.entry.id),
+                                   let next = fresh.nextEpisodeToWatch {
+                                    store.toggleEpisode(fresh, episode: next)
+                                }
+                            } label: {
+                                Image(systemName: "plus.circle.fill")
+                                    .font(.title3)
+                                    .foregroundColor(Color.accentColor)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("تعليم الحلقة التالية مشاهدة")
+                        }
                     }
                     .padding(12)
                     .background(Color.secondary.opacity(0.10))
@@ -401,6 +482,18 @@ struct HomeView: View {
                     } label: {
                         HStack(spacing: 12) {
                             AnimePosterView(entry: item.entry, width: 54, height: 78)
+                                .blur(radius: isShielded(item.entry) ? 10 : 0)
+                                .overlay {
+                                    if isShielded(item.entry) {
+                                        Image(systemName: "eye.slash.fill")
+                                            .foregroundColor(.white)
+                                            .padding(6)
+                                            .background(Color.black.opacity(0.45), in: Circle())
+                                    }
+                                }
+                                .onTapGesture {
+                                    revealedShieldIds.insert(item.entry.id)
+                                }
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.entry.title)
                                     .font(.headline)
@@ -434,6 +527,12 @@ struct HomeView: View {
                 }
             }
         }
+    }
+
+    /// Spoiler shield on home cards (Anitr 2.9): poster blurred
+    /// until tapped when the shield is on.
+    private func isShielded(_ entry: AnimeEntry) -> Bool {
+        store.spoilerShieldEnabled && !revealedShieldIds.contains(entry.id)
     }
 
     private func isAired(_ date: Date) -> Bool {

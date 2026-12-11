@@ -155,6 +155,27 @@ final class Store: ObservableObject {
             hiddenHomeSections.append(id)
         }
     }
+    /// Spoiler shield («درع حرق», Anitr 2.9): blur/hide stills,
+    /// titles and overviews of unwatched episodes until tapped.
+    @Published var spoilerShieldEnabled: Bool = false {
+        didSet { UserDefaults.standard.set(spoilerShieldEnabled, forKey: Self.spoilerShieldKey) }
+    }
+    /// Sequel/new-season alerts via AniList relations (Anitr 2.9).
+    @Published var sequelAlertsEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(sequelAlertsEnabled, forKey: Self.sequelAlertsKey) }
+    }
+    /// Trakt comments (Anitr 2.9): user-created API app client id
+    /// (not a secret; tokens live in Keychain, no client secret —
+    /// PKCE per Trakt's current docs).
+    @Published var traktClientId: String = "" {
+        didSet { UserDefaults.standard.set(traktClientId, forKey: Self.traktClientIdKey) }
+    }
+    @Published private(set) var traktConnected: Bool = false
+    @Published private(set) var traktLoggingIn: Bool = false
+    @Published var traktMessage: String?
+    /// Remote-progress conflicts awaiting adopt/keep (Anitr 2.9).
+    @Published private(set) var progressConflicts: [ProgressConflict] = []
+
     /// Last imported friend list, restored on open.
     @Published private(set) var savedFriendList: SharedListExport?
 
@@ -211,6 +232,13 @@ final class Store: ObservableObject {
     private static let recommendationsFingerprintKey = "recommendationsFingerprintV1"
     private static let dismissedRecommendationsKey = "dismissedRecommendationsV1"
     private static let syncDiagnosticsKey = "syncDiagnosticsV1"
+    private static let spoilerShieldKey = "spoilerShieldEnabledV1"
+    private static let sequelAlertsKey = "sequelAlertsEnabledV1"
+    private static let traktClientIdKey = "traktClientIdV1"
+    private static let traktTokenAccount = "traktAccessToken"
+    private static let traktRefreshTokenAccount = "traktRefreshToken"
+    private static let traktTokenExpiryAccount = "traktTokenExpiry"
+    private static let dismissedConflictsKey = "dismissedProgressConflictsV1"
 
     private let tmdbService = TMDBService()
     private let stremioService = StremioService()
@@ -269,6 +297,14 @@ final class Store: ObservableObject {
         titleLanguage = UserDefaults.standard.string(forKey: Self.titleLanguageKey) ?? "english"
         hiddenHomeSections = UserDefaults.standard.stringArray(
             forKey: Self.hiddenHomeSectionsKey) ?? []
+        if UserDefaults.standard.object(forKey: Self.spoilerShieldKey) != nil {
+            spoilerShieldEnabled = UserDefaults.standard.bool(forKey: Self.spoilerShieldKey)
+        }
+        if UserDefaults.standard.object(forKey: Self.sequelAlertsKey) != nil {
+            sequelAlertsEnabled = UserDefaults.standard.bool(forKey: Self.sequelAlertsKey)
+        }
+        traktClientId = UserDefaults.standard.string(forKey: Self.traktClientIdKey) ?? ""
+        traktConnected = Keychain.load(account: Self.traktTokenAccount) != nil
         savedFriendList = Self.loadFriendList()
         dismissedRecommendationIds = Set(
             UserDefaults.standard.stringArray(forKey: Self.dismissedRecommendationsKey) ?? []
@@ -1552,11 +1588,44 @@ final class Store: ObservableObject {
             UserDefaults.standard
         ].compactMap { $0 }
         guard let best else {
+            // No upcoming air date: still publish «أكمل المشاهدة»
+            // so a widget has something honest to show (2.9).
+            let continueEntry = visibleEntries
+                .filter { $0.status == .watching && $0.nextEpisodeToWatch != nil }
+                .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
+                .first
+            guard let continueEntry else {
+                for defaults in defaultsList {
+                    defaults.removeObject(forKey: Self.widgetNextEpisodeKey)
+                }
+                return
+            }
+            let summary = WidgetNextEpisodeSummary(
+                entryId: continueEntry.id.uuidString,
+                title: continueEntry.title,
+                episode: continueEntry.nextEpisodeToWatch,
+                airDate: nil,
+                posterPath: continueEntry.posterPath,
+                posterURL: continueEntry.posterURL?.absoluteString,
+                updatedAt: now,
+                continueTitle: continueEntry.title,
+                continueEpisode: continueEntry.nextEpisodeToWatch,
+                streakDays: currentStreakDays()
+            )
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.sortedKeys]
+            guard let data = try? encoder.encode(summary),
+                  let json = String(data: data, encoding: .utf8) else { return }
             for defaults in defaultsList {
-                defaults.removeObject(forKey: Self.widgetNextEpisodeKey)
+                defaults.set(json, forKey: Self.widgetNextEpisodeKey)
             }
             return
         }
+        let continueEntry = visibleEntries
+            .filter { $0.status == .watching && $0.nextEpisodeToWatch != nil }
+            .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
+            .first
         let summary = WidgetNextEpisodeSummary(
             entryId: best.entry.id.uuidString,
             title: best.entry.title,
@@ -1564,7 +1633,10 @@ final class Store: ObservableObject {
             airDate: best.airDate,
             posterPath: best.entry.posterPath,
             posterURL: best.entry.posterURL?.absoluteString,
-            updatedAt: now
+            updatedAt: now,
+            continueTitle: continueEntry?.title,
+            continueEpisode: continueEntry?.nextEpisodeToWatch,
+            streakDays: currentStreakDays()
         )
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -1894,6 +1966,17 @@ final class Store: ObservableObject {
     }
 
     private func applyExternalIds(_ outcome: ExternalSyncOutcome) {
+        // Surface remote-higher progress for an explicit decision
+        // (Anitr 2.9), unless the user already chose «إبقاء المحلي»
+        // for exactly this remote value.
+        let dismissed = Set(
+            UserDefaults.standard.stringArray(forKey: Self.dismissedConflictsKey) ?? [])
+        for conflict in outcome.conflicts where !dismissed.contains(conflict.id) {
+            progressConflicts.removeAll {
+                $0.entryId == conflict.entryId && $0.service == conflict.service
+            }
+            progressConflicts.append(conflict)
+        }
         var changed = false
         for index in entries.indices {
             let entryId = entries[index].id
@@ -2878,6 +2961,7 @@ final class Store: ObservableObject {
         }
         if Task.isCancelled { return false }
         await refreshNotifications()
+        await checkSequels()
         if Task.isCancelled { return false }
         guard succeeded else { return false }
         lastBackgroundRefreshDate = Date()
@@ -3438,5 +3522,151 @@ final class Store: ObservableObject {
         }
         entry.normalizeProgress()
         return .entry(entry)
+    }
+
+    // MARK: - Anitr 2.9: conflicts, Trakt, sequels, streak
+
+    /// Current consecutive-day watching streak (historical imports
+    /// excluded, matching Stats).
+    func currentStreakDays() -> Int {
+        let calendar = Calendar.current
+        let days = Set(
+            watchEvents
+                .filter { $0.isHistorical != true }
+                .map { calendar.startOfDay(for: $0.date) })
+        var day = calendar.startOfDay(for: Date())
+        if !days.contains(day) {
+            guard let yesterday = calendar.date(byAdding: .day, value: -1, to: day),
+                  days.contains(yesterday) else { return 0 }
+            day = yesterday
+        }
+        var streak = 0
+        while days.contains(day) {
+            streak += 1
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: day)
+            else { break }
+            day = previous
+        }
+        return streak
+    }
+
+    /// «اعتماد الأعلى»: adopt remote progress locally. Episodes
+    /// the user explicitly un-watched by hand are NOT re-added
+    /// (2.6 manual-removal protection wins), and a manual status
+    /// is preserved by `setEpisodesWatched`/`applyManualProgress`.
+    func adoptRemoteProgress(_ conflict: ProgressConflict) {
+        guard let entry = entry(id: conflict.entryId) else {
+            dismissConflict(conflict, remember: true)
+            return
+        }
+        let removed = Set(entry.manuallyRemovedEpisodeNumbers ?? [])
+        var target = conflict.remoteProgress
+        if entry.totalEpisodes > 0 {
+            target = min(target, entry.totalEpisodes)
+        }
+        let episodes = target > 0
+            ? Set(1...target).subtracting(removed)
+            : Set<Int>()
+        setEpisodesWatched(entry, episodes: episodes, watched: true)
+        dismissConflict(conflict, remember: true)
+    }
+
+    /// «إبقاء المحلي»: dismiss and remember this exact remote
+    /// value so the same conflict is not re-shown every sync.
+    func keepLocalProgress(_ conflict: ProgressConflict) {
+        dismissConflict(conflict, remember: true)
+    }
+
+    private func dismissConflict(_ conflict: ProgressConflict, remember: Bool) {
+        progressConflicts.removeAll { $0.id == conflict.id }
+        guard remember else { return }
+        var dismissed = UserDefaults.standard.stringArray(
+            forKey: Self.dismissedConflictsKey) ?? []
+        if !dismissed.contains(conflict.id) {
+            dismissed.append(conflict.id)
+            UserDefaults.standard.set(
+                Array(dismissed.suffix(200)), forKey: Self.dismissedConflictsKey)
+        }
+    }
+
+    var hasTraktClientId: Bool {
+        !traktClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Trakt OAuth login (authorization code + PKCE S256, no
+    /// client secret) via `anitr://oauth/trakt`.
+    func loginTrakt() async {
+        guard !traktLoggingIn else { return }
+        traktLoggingIn = true
+        defer { traktLoggingIn = false }
+        do {
+            let tokens = try await oauthService.loginTrakt(clientId: traktClientId)
+            saveTraktTokens(tokens)
+            traktConnected = true
+            traktMessage = "تم ربط Trakt. تقدر الحين تعلّق وتعجب من صفحة أي أنمي."
+        } catch {
+            traktMessage = (error as? LocalizedError)?.errorDescription
+                ?? "تعذّر تسجيل دخول Trakt."
+        }
+    }
+
+    func disconnectTrakt() {
+        Keychain.delete(account: Self.traktTokenAccount)
+        Keychain.delete(account: Self.traktRefreshTokenAccount)
+        Keychain.delete(account: Self.traktTokenExpiryAccount)
+        traktConnected = false
+        traktMessage = "تم قطع ربط Trakt. تعليقاتك على Trakt تبقى كما هي."
+    }
+
+    private func saveTraktTokens(_ tokens: TraktTokens) {
+        Keychain.save(tokens.accessToken, account: Self.traktTokenAccount)
+        if let refresh = tokens.refreshToken {
+            Keychain.save(refresh, account: Self.traktRefreshTokenAccount)
+        }
+        if let expiresAt = tokens.expiresAt {
+            Keychain.save(
+                String(expiresAt.timeIntervalSince1970),
+                account: Self.traktTokenExpiryAccount)
+        }
+    }
+
+    /// Valid Trakt access token, refreshing (single-use refresh
+    /// token, rotated on every refresh) when expired/near expiry.
+    func freshTraktToken() async -> String? {
+        guard let token = Keychain.load(account: Self.traktTokenAccount) else {
+            traktConnected = false
+            return nil
+        }
+        let expiry = Keychain.load(account: Self.traktTokenExpiryAccount)
+            .flatMap(Double.init)
+            .map { Date(timeIntervalSince1970: $0) }
+        if let expiry, expiry > Date().addingTimeInterval(3600) {
+            return token
+        }
+        guard hasTraktClientId,
+              let refresh = Keychain.load(account: Self.traktRefreshTokenAccount)
+        else {
+            return expiry == nil ? token : nil
+        }
+        do {
+            let tokens = try await oauthService.refreshTrakt(
+                clientId: traktClientId, refreshToken: refresh)
+            saveTraktTokens(tokens)
+            return tokens.accessToken
+        } catch {
+            // Keep the old token if it has not actually expired yet.
+            if let expiry, expiry > Date() { return token }
+            traktConnected = false
+            traktMessage = "انتهت جلسة Trakt. سجّل الدخول من جديد من الإعدادات."
+            return nil
+        }
+    }
+
+    /// Sequel check (Anitr 2.9): AniList SEQUEL relations for
+    /// completed entries, throttled to once a day unless forced.
+    func checkSequels(force: Bool = false) async {
+        guard sequelAlertsEnabled else { return }
+        await SequelCheckService.check(
+            entries: visibleEntries, force: force)
     }
 }

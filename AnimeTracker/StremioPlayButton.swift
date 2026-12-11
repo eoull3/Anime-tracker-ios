@@ -129,6 +129,32 @@ enum StremioDeepLink {
         return URL(string: path) ?? searchURL(query: searchQuery(for: entry))
     }
 
+    /// Deep link to one specific episode (Anitr 2.9 episode
+    /// cards). IMDb ids use season:episode (season 0 = specials);
+    /// provider ids (anilist:/mal:/kitsu:) use absolute numbering,
+    /// so a special without an absolute number opens the detail
+    /// page instead of guessing.
+    static func url(
+        for entry: AnimeEntry,
+        season: Int,
+        episodeInSeason: Int,
+        absolute: Int?,
+        resolvedId: String
+    ) -> URL {
+        let type = entry.mediaKind == "movie" ? "movie" : "series"
+        var path = "stremio:///detail/\(type)/\(encodedPathComponent(resolvedId))"
+        if type == "movie" {
+            path += "/\(encodedPathComponent(resolvedId))"
+        } else if resolvedId.hasPrefix("tt") {
+            let video = "\(resolvedId):\(season):\(episodeInSeason)"
+            path += "/\(encodedPathComponent(video))"
+        } else if let absolute, absolute > 0 {
+            let video = "\(resolvedId):\(absolute)"
+            path += "/\(encodedPathComponent(video))"
+        }
+        return URL(string: path) ?? searchURL(query: searchQuery(for: entry))
+    }
+
     /// Video id of the next unwatched episode, or nil when the entry
     /// is finished (detail page only).
     private static func videoId(for entry: AnimeEntry, type: String, id: String) -> String? {
@@ -264,6 +290,80 @@ struct StremioPlayButton: View {
                 return
             }
             let url = StremioDeepLink.url(for: entry, resolvedId: resolved)
+            UIApplication.shared.open(url, options: [:]) { success in
+                guard !success else { return }
+                DispatchQueue.main.async {
+                    showOpenFailure = true
+                }
+            }
+        }
+    }
+}
+
+/// Compact «شغّل» button for one episode card (Anitr 2.9): opens
+/// exactly that episode in Stremio, with the same id enrichment
+/// and search/web fallbacks as `StremioPlayButton`.
+struct StremioEpisodePlayButton: View {
+    let entry: AnimeEntry
+    let season: Int
+    let episodeInSeason: Int
+    let absolute: Int?
+
+    @EnvironmentObject private var store: Store
+    @State private var showOpenFailure = false
+    @State private var showSearchFallback = false
+    @State private var resolving = false
+
+    var body: some View {
+        Button(action: openInStremio) {
+            HStack(spacing: 5) {
+                Image(systemName: "play.fill")
+                    .font(.caption2.weight(.bold))
+                Text("شغّل في Stremio")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.accentColor, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("شغّل الحلقة \(episodeInSeason) من الموسم \(season) في Stremio")
+        .alert("بنفتح البحث في Stremio", isPresented: $showSearchFallback) {
+            Button("افتح البحث") {
+                UIApplication.shared.open(StremioDeepLink.url(for: entry))
+            }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("ما لقينا معرّفًا لهذا العمل نفتح به الحلقة مباشرة، فبنبحث عنه باسمه في Stremio.")
+        }
+        .alert("تعذّر فتح Stremio", isPresented: $showOpenFailure) {
+            Button("فتح نسخة الويب") {
+                UIApplication.shared.open(StremioDeepLink.webURL(for: entry))
+            }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("يبدو أن تطبيق Stremio غير مثبت على هذا الجهاز، أو تعذّر فتح الرابط.")
+        }
+    }
+
+    private func openInStremio() {
+        guard !resolving else { return }
+        resolving = true
+        Task { @MainActor in
+            let resolved = await store.resolveStremioId(for: entry)
+            resolving = false
+            guard let resolved else {
+                showSearchFallback = true
+                return
+            }
+            let url = StremioDeepLink.url(
+                for: entry,
+                season: season,
+                episodeInSeason: episodeInSeason,
+                absolute: absolute,
+                resolvedId: resolved)
             UIApplication.shared.open(url, options: [:]) { success in
                 guard !success else { return }
                 DispatchQueue.main.async {

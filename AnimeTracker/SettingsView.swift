@@ -37,6 +37,8 @@ struct SettingsView: View {
                 stremioSection
                 anilistSection
                 malSection
+                traktSection
+                listsAndWrappedSection
                 trackingOptionsSection
                 appearanceSection
                 backupSection
@@ -525,6 +527,8 @@ struct SettingsView: View {
                           connected: store.anilistConnected)
             connectionRow(name: "MyAnimeList", systemImage: "list.bullet.rectangle.portrait.fill",
                           connected: store.malConnected)
+            connectionRow(name: "Trakt", systemImage: "text.bubble.fill",
+                          connected: store.traktConnected)
             connectionRow(name: "TMDB", systemImage: "film.fill",
                           connected: store.hasTMDBKey)
             connectionRow(name: "التنبيهات", systemImage: "bell.fill",
@@ -552,6 +556,98 @@ struct SettingsView: View {
                 .foregroundColor(connected ? .green : .gray)
         }
         .padding(.vertical, 2)
+    }
+
+
+    // MARK: - Trakt comments (Anitr 2.9)
+
+    private var traktSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                Image(systemName: "text.bubble.fill")
+                    .foregroundColor(store.traktConnected ? .green : .gray)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Trakt — تعليقات المجتمع")
+                        .font(.subheadline.weight(.semibold))
+                    Text(store.traktConnected
+                        ? "متصل، تقدر تعلّق وتعجب من صفحة أي أنمي أو حلقة."
+                        : "القراءة تحتاج Client ID فقط، والتعليق والإعجاب يحتاجان تسجيل دخول.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Circle()
+                    .fill(store.traktConnected ? Color.green : Color.gray)
+                    .frame(width: 10, height: 10)
+            }
+            .padding(.vertical, 2)
+
+            TextField("Trakt Client ID", text: $store.traktClientId)
+                .autocorrectionDisabled(true)
+                .textInputAutocapitalization(.never)
+                .environment(\.layoutDirection, .leftToRight)
+
+            if store.traktConnected {
+                Button(role: .destructive) {
+                    store.disconnectTrakt()
+                } label: {
+                    Label("قطع ربط Trakt", systemImage: "link.badge.minus")
+                }
+            } else {
+                Button {
+                    Task { await store.loginTrakt() }
+                } label: {
+                    if store.traktLoggingIn {
+                        ProgressView()
+                    } else {
+                        Label("تسجيل دخول Trakt", systemImage: "person.crop.circle.badge.checkmark")
+                    }
+                }
+                .disabled(!store.hasTraktClientId || store.traktLoggingIn)
+            }
+            if let message = store.traktMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            DisclosureGroup("كيف أنشئ تطبيق Trakt API؟") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("١. سجّل دخولك في trakt.tv ثم افتح صفحة إنشاء تطبيق API من إعدادات حسابك (API Apps).")
+                    Text("٢. أنشئ تطبيقًا جديدًا باسم مثل Anitr، وضع Redirect URI بالضبط: anitr://oauth/trakt")
+                    Text("٣. انسخ Client ID والصقه فوق. ما تحتاج Client Secret أبدًا: تسجيل الدخول عندنا بـ PKCE حسب توثيق Trakt الحالي، فلا تشارك السر مع أحد.")
+                    Text("٤. اضغط تسجيل دخول Trakt ووافق. التعليقات على Trakt بالإنجليزية وبـ٥ كلمات على الأقل، مع وسم الحرق بصدق.")
+                }
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        } header: {
+            Text("Trakt")
+        } footer: {
+            Text("Client ID ليس سرًا ويُحفظ على جهازك، وتوكنات تسجيل الدخول في Keychain وتتجدد تلقائيًا. ما فيه أي مفتاح مدمج في التطبيق.")
+        }
+    }
+
+    // MARK: - Custom lists + Wrapped (Anitr 2.9)
+
+    private var listsAndWrappedSection: some View {
+        Section {
+            NavigationLink {
+                CustomListsView()
+            } label: {
+                Label("القوائم المخصصة والمشتركة", systemImage: "list.star")
+            }
+            NavigationLink {
+                WrappedView()
+            } label: {
+                Label("بطاقة السنة — Anitr Wrapped", systemImage: "party.popper.fill")
+            }
+        } header: {
+            Text("قوائم وبطاقة السنة")
+        }
     }
 
     // MARK: - Tracking & notification options
@@ -598,6 +694,28 @@ struct SettingsView: View {
                 Label("إشعار عند تسجيل حلقة جديدة", systemImage: "bell.badge.fill")
             }
             .tint(Color.accentColor)
+
+            Toggle(isOn: $store.spoilerShieldEnabled) {
+                Label("درع الحرق", systemImage: "eye.slash.fill")
+            }
+            .tint(Color.accentColor)
+            Text("يضبّب صور الحلقات غير المشاهدة ويخفي عناوينها ونبذاتها في قائمة الحلقات والرئيسية، والكشف بضغطة على كل حلقة. تعليقات Trakt اللي فيها حرق مخفية افتراضيًا دائمًا.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+
+            Toggle(isOn: $store.sequelAlertsEnabled) {
+                Label("تنبيه موسم جديد / تتمات", systemImage: "sparkles.tv.fill")
+            }
+            .tint(Color.accentColor)
+            Text("نفحص علاقات AniList (SEQUEL) للأعمال اللي أكملتها مرة باليوم تقريبًا، وننبّهك عند إعلان تتمة أو بدء عرضها أو اكتمال موسمها، بدون تكرار نفس التنبيه.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Button {
+                Task { await store.checkSequels(force: true) }
+            } label: {
+                Label("افحص التتمات الآن", systemImage: "arrow.clockwise")
+            }
+            .disabled(!store.sequelAlertsEnabled)
 
             if store.notificationsAuthorized {
                 Label("التنبيهات مفعّلة", systemImage: "bell.fill")
@@ -876,6 +994,7 @@ struct SettingsView: View {
     /// Home sections the user can show/hide (Anitr 2.7), in the
     /// same order they appear on Home.
     private static let homeSectionOptions: [(id: String, title: String)] = [
+        ("tonight", "ماذا أشاهد الليلة؟"),
         ("continue", "أكمل المشاهدة"),
         ("recent", "تم تتبعها مؤخرًا"),
         ("upcoming", "الحلقة القادمة"),
@@ -1151,12 +1270,16 @@ struct SettingsView: View {
             HStack {
                 Text("Anitr")
                 Spacer()
-                Text("الإصدار 2.8")
+                Text("الإصدار 2.9")
                     .foregroundColor(.secondary)
             }
             Text("قائمتك ومفاتيحك محفوظة على جهازك فقط.")
                 .font(.footnote)
                 .foregroundColor(.secondary)
+            Text("جديد 2.9: بطاقات حلقات بصور وعناوين كل حلقة وصفحة تفاصيل للحلقة، تعليقات Trakt، ماذا أشاهد الليلة؟، درع حرق، ما فاتني، تنبيه تتمات، قوائم مخصصة مشتركة، وبطاقة السنة Wrapped. الويدجت وLive Activity غير مفعّلين عمدًا لأن ربطهما يخاطر بتثبيت SideStore المجاني؛ بديلهما إشعار غني بزر تشغيل في Stremio وطبقة بيانات ويدجت جاهزة.")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

@@ -34,6 +34,14 @@
 		A100000000000000000000DF /* AccentTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007C /* AccentTheme.swift */; };
 		A100000000000000000000E0 /* MonthlySummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007D /* MonthlySummaryView.swift */; };
 		A100000000000000000000E1 /* WorkInfoService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007E /* WorkInfoService.swift */; };
+		A100000000000000000000E2 /* EpisodeCatalogService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007F /* EpisodeCatalogService.swift */; };
+		A100000000000000000000E3 /* EpisodeCardsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000080 /* EpisodeCardsView.swift */; };
+		A100000000000000000000E4 /* TraktService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000081 /* TraktService.swift */; };
+		A100000000000000000000E5 /* TraktCommentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000082 /* TraktCommentsView.swift */; };
+		A100000000000000000000E6 /* SmartQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000083 /* SmartQueueView.swift */; };
+		A100000000000000000000E7 /* CustomListsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000084 /* CustomListsView.swift */; };
+		A100000000000000000000E8 /* WrappedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000085 /* WrappedView.swift */; };
+		A100000000000000000000E9 /* SequelCheckService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000086 /* SequelCheckService.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -66,6 +74,14 @@
 		A1000000000000000000007C /* AccentTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccentTheme.swift; sourceTree = "<group>"; };
 		A1000000000000000000007D /* MonthlySummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonthlySummaryView.swift; sourceTree = "<group>"; };
 		A1000000000000000000007E /* WorkInfoService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkInfoService.swift; sourceTree = "<group>"; };
+		A1000000000000000000007F /* EpisodeCatalogService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpisodeCatalogService.swift; sourceTree = "<group>"; };
+		A10000000000000000000080 /* EpisodeCardsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpisodeCardsView.swift; sourceTree = "<group>"; };
+		A10000000000000000000081 /* TraktService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TraktService.swift; sourceTree = "<group>"; };
+		A10000000000000000000082 /* TraktCommentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TraktCommentsView.swift; sourceTree = "<group>"; };
+		A10000000000000000000083 /* SmartQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartQueueView.swift; sourceTree = "<group>"; };
+		A10000000000000000000084 /* CustomListsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomListsView.swift; sourceTree = "<group>"; };
+		A10000000000000000000085 /* WrappedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WrappedView.swift; sourceTree = "<group>"; };
+		A10000000000000000000086 /* SequelCheckService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SequelCheckService.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -116,6 +132,14 @@
 				A1000000000000000000007C /* AccentTheme.swift */,
 				A1000000000000000000007D /* MonthlySummaryView.swift */,
 				A1000000000000000000007E /* WorkInfoService.swift */,
+				A1000000000000000000007F /* EpisodeCatalogService.swift */,
+				A10000000000000000000080 /* EpisodeCardsView.swift */,
+				A10000000000000000000081 /* TraktService.swift */,
+				A10000000000000000000082 /* TraktCommentsView.swift */,
+				A10000000000000000000083 /* SmartQueueView.swift */,
+				A10000000000000000000084 /* CustomListsView.swift */,
+				A10000000000000000000085 /* WrappedView.swift */,
+				A10000000000000000000086 /* SequelCheckService.swift */,
 				A10000000000000000000075 /* Info.plist */,
 				A10000000000000000000007 /* Assets.xcassets */,
 			);
@@ -225,6 +249,14 @@
 				A100000000000000000000DF /* AccentTheme.swift in Sources */,
 				A100000000000000000000E0 /* MonthlySummaryView.swift in Sources */,
 				A100000000000000000000E1 /* WorkInfoService.swift in Sources */,
+				A100000000000000000000E9 /* SequelCheckService.swift in Sources */,
+				A100000000000000000000E8 /* WrappedView.swift in Sources */,
+				A100000000000000000000E7 /* CustomListsView.swift in Sources */,
+				A100000000000000000000E6 /* SmartQueueView.swift in Sources */,
+				A100000000000000000000E5 /* TraktCommentsView.swift in Sources */,
+				A100000000000000000000E4 /* TraktService.swift in Sources */,
+				A100000000000000000000E3 /* EpisodeCardsView.swift in Sources */,
+				A100000000000000000000E2 /* EpisodeCatalogService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -298,7 +330,7 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -312,7 +344,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 2.8;
+				MARKETING_VERSION = 2.9;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ghazoul.animetracker;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -331,7 +363,7 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -345,7 +377,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 2.8;
+				MARKETING_VERSION = 2.9;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ghazoul.animetracker;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

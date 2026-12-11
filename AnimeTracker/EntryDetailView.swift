@@ -16,26 +16,6 @@ struct EntryDetailView: View {
     @State private var workInfoLoading = false
     @State private var workInfoLoaded = false
     @State private var showAllCharacters = false
-    @State private var expandedSeasons: Set<Int> = []
-    @State private var didInitSeasons = false
-    @State private var pendingSeasonAction: SeasonAction?
-
-    private struct SeasonAction: Identifiable {
-        let seasonNumber: Int
-        let title: String
-        let episodes: [Int]
-        let watched: Bool
-        var id: String { "\(seasonNumber)-\(watched)" }
-    }
-
-    private var seasonConfirmTitle: String {
-        let title = pendingSeasonAction?.title ?? ""
-        if pendingSeasonAction?.watched == true {
-            return "تعليم \(title) كاملًا مشاهدًا؟"
-        }
-        return "إلغاء تعليم \(title) كاملًا؟"
-    }
-
     init(entry: AnimeEntry) {
         _entry = State(initialValue: entry)
     }
@@ -47,7 +27,8 @@ struct EntryDetailView: View {
             workInfoSection
             whereToWatchSection
             nextEpisodeSection
-            episodeGridSection
+            EpisodeCardsSection(entry: entry)
+            TraktCommentsSection(entry: entry)
             trackingSection
             ratingSection
             historySection
@@ -58,36 +39,9 @@ struct EntryDetailView: View {
         .navigationTitle(entry.title)
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            initExpandedSeasons()
             await store.enrichEntryDetails(entry)
-            // Season map may have just arrived from enrichment.
-            if expandedSeasons.isEmpty {
-                didInitSeasons = false
-                initExpandedSeasons()
-            }
             await loadProviders()
             await loadWorkInfo()
-        }
-        .confirmationDialog(
-            Text(seasonConfirmTitle),
-            isPresented: Binding(
-                get: { pendingSeasonAction != nil },
-                set: { if !$0 { pendingSeasonAction = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button {
-                if let action = pendingSeasonAction {
-                    store.setEpisodesWatched(
-                        entry, episodes: Set(action.episodes), watched: action.watched)
-                }
-                pendingSeasonAction = nil
-            } label: {
-                Text(pendingSeasonAction?.watched == true ? "علّم الموسم" : "ألغِ التعليم")
-            }
-            Button("إلغاء", role: .cancel) { pendingSeasonAction = nil }
-        } message: {
-            Text("ينعكس على تقدمك وسجل المشاهدة، وتقدر تعدّل أي حلقة وحدها بعدها.")
         }
         .onChange(of: store.entries) { _ in
             if let fresh = store.entry(id: entry.id), fresh != entry {
@@ -719,210 +673,6 @@ struct EntryDetailView: View {
                 : "بانتظار نزول حلقات جديدة."
         }
         return "عدد الحلقات الكلي غير معروف للحين."
-    }
-
-    // MARK: - Episode grid
-
-    private var gridEpisodeCount: Int {
-        if entry.totalEpisodes > 0 { return entry.totalEpisodes }
-        return max((entry.watchedSet.max() ?? 0) + 12, 12)
-    }
-
-    /// One season's absolute episode range (Anitr 2.7).
-    private struct SeasonGroup: Identifiable {
-        let seasonNumber: Int
-        let title: String
-        let episodes: [Int]
-        var id: Int { seasonNumber }
-    }
-
-    /// Episodes grouped by season exactly as TMDB/Cinemeta report
-    /// them; season 0 specials stay separate (see below) so the
-    /// absolute numbering used by sync never shifts. Empty when
-    /// we have no season map — the flat grid is the fallback.
-    private var seasonGroups: [SeasonGroup] {
-        let seasons = (entry.seasons ?? [])
-            .filter { $0.seasonNumber > 0 && $0.episodeCount > 0 }
-            .sorted { $0.seasonNumber < $1.seasonNumber }
-        guard !seasons.isEmpty else { return [] }
-        var groups: [SeasonGroup] = []
-        var start = 1
-        for season in seasons {
-            var episodes = Array(start..<(start + season.episodeCount))
-            if entry.totalEpisodes > 0 {
-                episodes = episodes.filter { $0 <= entry.totalEpisodes }
-            }
-            if !episodes.isEmpty {
-                let name = season.name?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let title = (name?.isEmpty == false && name != "Season \(season.seasonNumber)")
-                    ? "الموسم \(season.seasonNumber): \(name ?? "")"
-                    : "الموسم \(season.seasonNumber)"
-                groups.append(SeasonGroup(
-                    seasonNumber: season.seasonNumber,
-                    title: title,
-                    episodes: episodes))
-            }
-            start += season.episodeCount
-        }
-        // Episodes beyond the known season map (still airing /
-        // map lagging) get their own group instead of vanishing.
-        if entry.totalEpisodes > 0, start <= entry.totalEpisodes {
-            groups.append(SeasonGroup(
-                seasonNumber: 999,
-                title: "حلقات إضافية",
-                episodes: Array(start...entry.totalEpisodes)))
-        }
-        return groups
-    }
-
-    private func initExpandedSeasons() {
-        guard !didInitSeasons else { return }
-        didInitSeasons = true
-        let next = entry.nextEpisodeToWatch ?? 1
-        if let group = seasonGroups.first(where: { $0.episodes.contains(next) }) {
-            expandedSeasons = [group.seasonNumber]
-        } else if let first = seasonGroups.first {
-            expandedSeasons = [first.seasonNumber]
-        }
-    }
-
-    private var episodeGridSection: some View {
-        Section {
-            if seasonGroups.isEmpty {
-                flatEpisodeGrid
-                Text("ما عندنا تقسيم مواسم لهذا العمل للحين، فالحلقات معروضة مجمعة. إذا توفرت بيانات TMDB أو Cinemeta بتنقسم على مواسمها تلقائيًا.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            } else {
-                ForEach(seasonGroups) { group in
-                    seasonGroupView(group)
-                }
-                if let specials = entry.specialsEpisodeCount, specials > 0 {
-                    HStack(spacing: 10) {
-                        Image(systemName: "star.circle.fill")
-                            .foregroundColor(.yellow)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("حلقات خاصة")
-                                .font(.subheadline.weight(.semibold))
-                            Text("\(specials) حلقة خاصة (الموسم ٠) منفصلة عن ترقيم الحلقات الأساسي، فما تدخل في تقدمك.")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                        Spacer()
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-            Text("اضغط أي حلقة لتعليمها مشاهدة أو إلغائها وحدها. الفجوات تنحفظ: مشاهدة ١ و٢ و٥ تعني الحلقة الجاية ٣.")
-                .font(.caption)
-                .foregroundColor(.secondary)
-        } header: {
-            Text("الحلقات")
-        }
-    }
-
-    private var flatEpisodeGrid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 46), spacing: 8)], spacing: 8) {
-            ForEach(1...gridEpisodeCount, id: \.self) { episode in
-                episodeCell(episode)
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func seasonGroupView(_ group: SeasonGroup) -> some View {
-        let watchedCount = group.episodes.filter { entry.watchedSet.contains($0) }.count
-        let fraction = group.episodes.isEmpty
-            ? 0.0
-            : Double(watchedCount) / Double(group.episodes.count)
-        let isExpanded = expandedSeasons.contains(group.seasonNumber)
-        let allWatched = watchedCount == group.episodes.count && !group.episodes.isEmpty
-        return VStack(alignment: .leading, spacing: 10) {
-            Button {
-                withAnimation {
-                    if isExpanded {
-                        expandedSeasons.remove(group.seasonNumber)
-                    } else {
-                        expandedSeasons.insert(group.seasonNumber)
-                    }
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(group.title)
-                            .font(.headline)
-                            .foregroundColor(.primary)
-                        Text("\(watchedCount) / \(group.episodes.count) حلقة")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    Spacer()
-                    if allWatched {
-                        Image(systemName: "checkmark.seal.fill")
-                            .foregroundColor(.green)
-                    }
-                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.caption.bold())
-                        .foregroundColor(.secondary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            ProgressView(value: fraction)
-                .tint(Color.accentColor)
-
-            if isExpanded {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 46), spacing: 8)], spacing: 8) {
-                    ForEach(Array(group.episodes.enumerated()), id: \.offset) { pair in
-                        episodeCell(pair.element, displayNumber: pair.offset + 1)
-                    }
-                }
-                Button {
-                    pendingSeasonAction = SeasonAction(
-                        seasonNumber: group.seasonNumber,
-                        title: group.title,
-                        episodes: group.episodes,
-                        watched: !allWatched)
-                } label: {
-                    Label(
-                        allWatched ? "إلغاء تعليم الموسم كاملًا" : "علّم الموسم كاملًا مشاهدًا",
-                        systemImage: allWatched ? "xmark.circle" : "checkmark.circle.fill")
-                        .font(.footnote.bold())
-                }
-                .buttonStyle(.bordered)
-                .tint(Color.accentColor)
-            }
-        }
-        .padding(.vertical, 6)
-    }
-
-    private func episodeCell(_ episode: Int, displayNumber: Int? = nil) -> some View {
-        let watched = entry.watchedSet.contains(episode)
-        let isNext = episode == entry.nextEpisodeToWatch
-        return Button {
-            store.toggleEpisode(entry, episode: episode)
-        } label: {
-            Text("\(displayNumber ?? episode)")
-                .font(.footnote.weight(isNext || watched ? .bold : .regular))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
-                .background(
-                    watched ? Color.accentColor
-                        : (isNext ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.14))
-                )
-                .foregroundColor(watched || isNext ? .white : .secondary)
-                .cornerRadius(10)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(isNext ? Color.accentColor : Color.clear, lineWidth: 1.5)
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(
-            watched ? "الحلقة \(episode) مشاهدة"
-                : (isNext ? "الحلقة \(episode) التالية" : "الحلقة \(episode) لم تشاهد بعد")
-        )
     }
 
     // MARK: - Watch history

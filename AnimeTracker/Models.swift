@@ -41,6 +41,8 @@ struct SeasonInfo: Codable, Equatable, Identifiable {
     var episodeCount: Int
     var name: String?
     var airDate: String?
+    /// Season poster TMDB path (Anitr 2.9, optional for old JSON).
+    var posterPath: String? = nil
 
     var id: Int { seasonNumber }
     var airYear: Int? {
@@ -671,6 +673,23 @@ struct WidgetNextEpisodeSummary: Codable, Equatable {
     /// Ready-to-load poster URL string, when derivable.
     var posterURL: String?
     var updatedAt: Date
+    // Anitr 2.9 (optional, backward compatible): «أكمل المشاهدة»
+    // fallback + streak for home/lock-screen widgets.
+    var continueTitle: String? = nil
+    var continueEpisode: Int? = nil
+    var streakDays: Int? = nil
+}
+
+/// AniList/MyAnimeList progress higher than local (Anitr 2.9),
+/// surfaced for an explicit adopt/keep decision instead of a
+/// silent merge. Adopting never re-adds manually removed episodes.
+struct ProgressConflict: Identifiable, Equatable {
+    var entryId: UUID
+    var title: String
+    var service: String
+    var localProgress: Int
+    var remoteProgress: Int
+    var id: String { "\(entryId.uuidString)-\(service)-\(remoteProgress)" }
 }
 
 
@@ -967,7 +986,8 @@ struct TMDBDetails: Codable, Identifiable, Equatable {
                     seasonNumber: $0.seasonNumber ?? 0,
                     episodeCount: $0.episodeCount ?? 0,
                     name: $0.name,
-                    airDate: $0.airDate
+                    airDate: $0.airDate,
+                    posterPath: $0.posterPath
                 )
             }
     }
@@ -999,12 +1019,14 @@ struct TMDBSeason: Codable, Equatable {
     var episodeCount: Int?
     var name: String?
     var airDate: String?
+    var posterPath: String?
 
     enum CodingKeys: String, CodingKey {
         case seasonNumber = "season_number"
         case episodeCount = "episode_count"
         case name
         case airDate = "air_date"
+        case posterPath = "poster_path"
     }
 }
 
@@ -1023,6 +1045,60 @@ struct TMDBEpisode: Codable, Equatable {
     }
 
     /// `airDate` ("yyyy-MM-dd") as a local-midnight date.
+    var airDateValue: Date? {
+        guard let airDate, !airDate.isEmpty else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.date(from: airDate)
+    }
+}
+
+/// TMDB season details (`/tv/{id}/season/{n}`, Anitr 2.9):
+/// per-episode stills/titles/dates/runtimes for episode cards.
+struct TMDBSeasonDetails: Codable, Equatable {
+    var id: Int?
+    var name: String?
+    var seasonNumber: Int?
+    var posterPath: String?
+    var episodes: [TMDBEpisodeDetail]?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, episodes
+        case seasonNumber = "season_number"
+        case posterPath = "poster_path"
+    }
+}
+
+struct TMDBEpisodeDetail: Codable, Equatable {
+    var id: Int?
+    var name: String?
+    var overview: String?
+    var airDate: String?
+    var episodeNumber: Int?
+    var seasonNumber: Int?
+    var stillPath: String?
+    var runtime: Int?
+    var voteAverage: Double?
+    var voteCount: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, overview, runtime
+        case voteAverage = "vote_average"
+        case voteCount = "vote_count"
+        case airDate = "air_date"
+        case episodeNumber = "episode_number"
+        case seasonNumber = "season_number"
+        case stillPath = "still_path"
+    }
+
+    var stillURL: URL? {
+        guard let stillPath, !stillPath.isEmpty else { return nil }
+        let path = stillPath.hasPrefix("/") ? stillPath : "/" + stillPath
+        return URL(string: "https://image.tmdb.org/t/p/w500" + path)
+    }
+
     var airDateValue: Date? {
         guard let airDate, !airDate.isEmpty else { return nil }
         let formatter = DateFormatter()
@@ -1285,6 +1361,10 @@ struct CinemetaVideo: Codable, Identifiable {
     var episode: Int?
     var number: Int?
     var released: String?
+    /// Episode thumbnail / overview (Anitr 2.9, optional so old
+    /// cached Cinemeta payloads still decode).
+    var thumbnail: String?
+    var overview: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1294,6 +1374,8 @@ struct CinemetaVideo: Codable, Identifiable {
         case episode
         case number
         case released
+        case thumbnail
+        case overview
     }
 
     init(from decoder: Decoder) throws {
@@ -1305,6 +1387,8 @@ struct CinemetaVideo: Codable, Identifiable {
         episode = try container.decodeIfPresent(Int.self, forKey: .episode)
         number = try container.decodeIfPresent(Int.self, forKey: .number)
         released = try container.decodeIfPresent(String.self, forKey: .released)
+        thumbnail = try container.decodeIfPresent(String.self, forKey: .thumbnail)
+        overview = try container.decodeIfPresent(String.self, forKey: .overview)
     }
 
     var episodeNumber: Int? {

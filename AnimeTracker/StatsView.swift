@@ -263,6 +263,15 @@ struct StatsView: View {
                 .padding()
             }
             .navigationTitle("إحصائيات")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink {
+                        WrappedView()
+                    } label: {
+                        Label("بطاقة السنة", systemImage: "party.popper.fill")
+                    }
+                }
+            }
     }
 
     // MARK: - Empty state

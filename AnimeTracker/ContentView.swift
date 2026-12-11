@@ -63,6 +63,7 @@ struct ContentView: View {
                 if !store.stremioConnected {
                     await store.refreshNextEpisodeInfo()
                 }
+                await store.checkSequels()
             }
         }
         .onChange(of: scenePhase) { phase in

@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import UserNotifications
 
 /// Local notifications for Anitr:
@@ -21,6 +22,12 @@ enum NotificationService {
     /// action is «تراجع» (`undoTrackedActionId`).
     static let trackedCategoryId = "anitr.tracked.episode"
     static let undoTrackedActionId = "UNDO_TRACKED"
+    /// Rich new-episode alert with a «شغّل في Stremio» action
+    /// (Anitr 2.9) — the practical alternative to a Live Activity,
+    /// which would need a widget extension target and App Groups
+    /// that risk the free SideStore signing (see README).
+    static let nextEpisodeCategoryId = "anitr.next.episode"
+    static let playStremioActionId = "PLAY_STREMIO"
 
     /// Retained delegate; `UNUserNotificationCenter.delegate` is
     /// weak, so the service owns the instance for the app's life.
@@ -52,7 +59,18 @@ enum NotificationService {
             intentIdentifiers: [],
             options: []
         )
-        center.setNotificationCategories([category])
+        let play = UNNotificationAction(
+            identifier: playStremioActionId,
+            title: "شغّل في Stremio",
+            options: [.foreground]
+        )
+        let nextCategory = UNNotificationCategory(
+            identifier: nextEpisodeCategoryId,
+            actions: [play],
+            intentIdentifiers: [],
+            options: []
+        )
+        center.setNotificationCategories([category, nextCategory])
     }
 
     /// Immediate alert that Stremio sync just recorded `episode`
@@ -89,6 +107,37 @@ enum NotificationService {
         content.sound = .default
         let request = UNNotificationRequest(
             identifier: "anitr.tracked.summary.\(Int(Date().timeIntervalSince1970))",
+            content: content,
+            trigger: nil
+        )
+        try? await UNUserNotificationCenter.current().add(request)
+    }
+
+    /// Immediate sequel/new-season alert (Anitr 2.9). The caller
+    /// (SequelCheckService) dedupes per sequel+status.
+    static func notifySequel(
+        entryTitle: String,
+        sequelTitle: String,
+        status: String,
+        year: Int?
+    ) async {
+        guard await isAuthorized() else { return }
+        let content = UNMutableNotificationContent()
+        let yearText = year.map { " (\($0))" } ?? ""
+        switch status {
+        case "FINISHED":
+            content.title = "اكتمل موسم جديد من \(entryTitle) 🎉"
+            content.body = "«\(sequelTitle)»\(yearText) اكتمل عرضه. وقت الماراثون؟"
+        case "RELEASING":
+            content.title = "موسم جديد ينعرض من \(entryTitle)"
+            content.body = "«\(sequelTitle)»\(yearText) بدأ عرضه. أضفه لقائمتك وتابعه."
+        default:
+            content.title = "أُعلنت تتمة لـ\(entryTitle)"
+            content.body = "«\(sequelTitle)»\(yearText) أُعلن رسميًا على AniList."
+        }
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "anitr.sequel.\(Int(Date().timeIntervalSince1970)).\(sequelTitle.hashValue)",
             content: content,
             trigger: nil
         )
@@ -206,7 +255,11 @@ enum NotificationService {
             content.body = "حلقة جديدة من «\(entry.title)» نزلت غالبًا. يلا شوفها!"
         }
         content.sound = .default
-        content.userInfo = ["entryId": entry.id.uuidString]
+        content.categoryIdentifier = nextEpisodeCategoryId
+        content.userInfo = [
+            "entryId": entry.id.uuidString,
+            "stremioURL": StremioDeepLink.url(for: entry).absoluteString
+        ]
 
         return (fireDate, makeRequest(
             identifier: "anitr.next.\(entry.id.uuidString)",
@@ -327,6 +380,16 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         defer { completionHandler() }
+        if response.actionIdentifier == NotificationService.playStremioActionId {
+            let info = response.notification.request.content.userInfo
+            if let raw = info["stremioURL"] as? String,
+               let url = URL(string: raw) {
+                DispatchQueue.main.async {
+                    UIApplication.shared.open(url)
+                }
+            }
+            return
+        }
         guard response.actionIdentifier == NotificationService.undoTrackedActionId else { return }
         let userInfo = response.notification.request.content.userInfo
         guard let entryIdString = userInfo["entryId"] as? String,

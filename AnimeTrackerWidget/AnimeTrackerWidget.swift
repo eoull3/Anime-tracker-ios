@@ -29,39 +29,42 @@ enum WidgetShared {
 
 struct NextEpisodePayload: Decodable {
     let title: String
-    let episode: Int
-    let airDate: Date
+    let episode: Int?
+    let airDate: Date?
     let posterPath: String?
+    // Anitr 2.9: «أكمل المشاهدة» fallback + streak (optional).
+    let continueTitle: String?
+    let continueEpisode: Int?
+    let streakDays: Int?
 
     private enum CodingKeys: String, CodingKey {
         case title, episode, airDate, posterPath
+        case continueTitle, continueEpisode, streakDays
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         title = try container.decode(String.self, forKey: .title)
 
-        // episode قد يصل رقمًا (المتوقع) أو نصًا رقميًا — نقبل الحالتين.
         if let number = try? container.decode(Int.self, forKey: .episode) {
             episode = number
         } else if let text = try? container.decode(String.self, forKey: .episode),
                   let number = Int(text) {
             episode = number
         } else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .episode, in: container,
-                debugDescription: "episode must be an Int or a numeric String")
+            episode = nil
         }
 
-        let airDateText = try container.decode(String.self, forKey: .airDate)
-        guard let parsed = Self.parseISO8601(airDateText) else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .airDate, in: container,
-                debugDescription: "airDate must be an ISO8601 string")
+        if let airDateText = try container.decodeIfPresent(String.self, forKey: .airDate) {
+            airDate = Self.parseISO8601(airDateText)
+        } else {
+            airDate = nil
         }
-        airDate = parsed
 
         posterPath = try container.decodeIfPresent(String.self, forKey: .posterPath)
+        continueTitle = try container.decodeIfPresent(String.self, forKey: .continueTitle)
+        continueEpisode = try container.decodeIfPresent(Int.self, forKey: .continueEpisode)
+        streakDays = try container.decodeIfPresent(Int.self, forKey: .streakDays)
     }
 
     /// يقبل ISO8601 مع/بدون أجزاء الثانية، ومع/بدون منطقة زمنية.
@@ -96,6 +99,7 @@ struct NextEpisodePayload: Decodable {
 
     /// نص العدّ التنازلي بالعربية: «نزلت الآن» / «تنزل اليوم» / «بعد X أيام».
     func countdownText(now: Date = Date()) -> String {
+        guard let airDate else { return "أكمل المشاهدة" }
         if airDate <= now { return "نزلت الآن" }
         let calendar = Calendar.current
         let days = calendar.dateComponents(
@@ -114,6 +118,7 @@ struct NextEpisodePayload: Decodable {
     }
 
     var airDateText: String {
+        guard let airDate else { return "" }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "ar")
         formatter.dateStyle = .medium
@@ -181,14 +186,11 @@ struct NextEpisodeProvider: TimelineProvider {
             ) ?? now.addingTimeInterval(24 * 60 * 60)
             var reloadDate = nextMidnight
 
-            if let payload, payload.airDate > now {
-                // مدخل إضافي عند لحظة النزول ليتحول النص إلى «نزلت الآن»
-                // حتى لو تأخر إعادة تحميل الـ timeline.
-                entries.append(NextEpisodeEntry(date: payload.airDate,
+            if let payload, let airDate = payload.airDate, airDate > now {
+                entries.append(NextEpisodeEntry(date: airDate,
                                                 payload: payload,
                                                 posterData: posterData))
-                // أعد التحميل بعد لحظة النزول بدقيقة لجلب الحلقة التالية إن كتبها التطبيق.
-                reloadDate = min(reloadDate, payload.airDate.addingTimeInterval(60))
+                reloadDate = min(reloadDate, airDate.addingTimeInterval(60))
             }
 
             completion(Timeline(entries: entries, policy: .after(reloadDate)))
@@ -221,9 +223,16 @@ struct NextEpisodeWidgetView: View {
     var body: some View {
         Group {
             if let payload = entry.payload {
-                if family == .systemMedium {
+                switch family {
+                case .systemMedium:
                     mediumView(payload)
-                } else {
+                case .accessoryRectangular:
+                    accessoryRectangularView(payload)
+                case .accessoryCircular:
+                    accessoryCircularView(payload)
+                case .accessoryInline:
+                    accessoryInlineView(payload)
+                default:
                     smallView(payload)
                 }
             } else {
@@ -244,7 +253,7 @@ struct NextEpisodeWidgetView: View {
                 .font(.headline)
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
-            Text("الحلقة \(payload.episode)")
+            Text(payload.episode.map { "الحلقة \($0)" } ?? "أكمل المشاهدة")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
@@ -265,7 +274,7 @@ struct NextEpisodeWidgetView: View {
                     .font(.headline)
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
-                Text("الحلقة \(payload.episode) • \(payload.airDateText)")
+                Text(payload.episode.map { "الحلقة \($0) • \(payload.airDateText)" } ?? "أكمل المشاهدة")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -276,6 +285,38 @@ struct NextEpisodeWidgetView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .padding(12)
+    }
+
+    // MARK: شاشة القفل (Anitr 2.9)
+
+    private func accessoryRectangularView(_ payload: NextEpisodePayload) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(payload.continueTitle ?? payload.title)
+                .font(.headline)
+                .lineLimit(1)
+            Text(payload.continueEpisode.map { "أكمل من الحلقة \($0)" }
+                ?? payload.countdownText(now: entry.date))
+                .font(.caption)
+            if let streak = payload.streakDays, streak > 0 {
+                Text("سلسلة \(streak) يوم 🔥")
+                    .font(.caption2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func accessoryCircularView(_ payload: NextEpisodePayload) -> some View {
+        VStack(spacing: 0) {
+            Image(systemName: "play.circle.fill")
+            Text(payload.continueEpisode.map(String.init)
+                ?? payload.episode.map(String.init) ?? "—")
+                .font(.caption.bold())
+        }
+    }
+
+    private func accessoryInlineView(_ payload: NextEpisodePayload) -> some View {
+        Text(payload.continueTitle ?? payload.title)
+            .lineLimit(1)
     }
 
     // MARK: عناصر مشتركة
@@ -292,7 +333,7 @@ struct NextEpisodeWidgetView: View {
     private func countdownPill(_ payload: NextEpisodePayload) -> some View {
         // entry.date هو «الآن» بالنسبة لهذا المدخل في الـ timeline،
         // فيتحول النص تلقائيًا عند مدخل تاريخ النزول.
-        let released = payload.airDate <= entry.date
+        let released = payload.airDate.map { $0 <= entry.date } ?? false
         return Text(payload.countdownText(now: entry.date))
             .font(.caption.bold())
             .padding(.horizontal, 8)
@@ -363,7 +404,7 @@ struct AnimeTrackerWidget: Widget {
         }
         .configurationDisplayName("الحلقة القادمة")
         .description("يعرض أقرب حلقة قادمة من قائمتك في Anitr ومتى تنزل.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular, .accessoryInline])
     }
 }
 
