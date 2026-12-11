@@ -278,7 +278,12 @@ struct StremioService {
         guard let state else { return [] }
         if state.flaggedWatched == true {
             if isMovie { return [1] }
-            if totalEpisodes > 0 { return Set(1...totalEpisodes) }
+            // Eye-marked whole series: every known episode counts,
+            // even when TMDB total is unknown but Cinemeta lists
+            // the videos (Anitr 2.6).
+            let regularCount = sortedVideos(videos).filter { ($0.season ?? 1) > 0 }.count
+            let known = max(totalEpisodes, regularCount)
+            if known > 0 { return Set(1...known) }
         }
 
         var result = bitfieldEpisodeSet(state.watched, videos: videos, seasons: seasons)
@@ -306,8 +311,13 @@ struct StremioService {
         }
 
         result = result.filter { $0 > 0 }
-        if totalEpisodes > 0 {
-            result = result.filter { $0 <= totalEpisodes }
+        // Cap by the larger of TMDB total and the Cinemeta list:
+        // when season splits differ (e.g. JoJo parts), TMDB's
+        // total alone could silently drop watched episodes.
+        let regularCount = sortedVideos(videos).filter { ($0.season ?? 1) > 0 }.count
+        let cap = max(totalEpisodes, regularCount)
+        if cap > 0 {
+            result = result.filter { $0 <= cap }
         }
         return result
     }
@@ -363,13 +373,24 @@ struct StremioService {
         if season == 0 {
             return nil // special; not part of regular numbering
         }
+        // Stremio numbers episodes by its Cinemeta list, so when
+        // that list contains this exact season/episode its position
+        // among regular videos is the absolute number. TMDB season
+        // splits can differ (JoJo parts), and preferring TMDB here
+        // mapped watched episodes to wrong numbers (Anitr 2.6).
+        let regularVideos = sortedVideos(videos).filter { ($0.season ?? 1) > 0 }
+        if let index = regularVideos.firstIndex(where: {
+            ($0.season ?? 1) == season && ($0.episodeNumber ?? 0) == episode
+        }) {
+            return index + 1
+        }
         if !seasons.isEmpty {
             var offset = 0
             for info in seasons.sorted(by: { $0.seasonNumber < $1.seasonNumber }) {
                 if info.seasonNumber == season {
                     return offset + episode
                 }
-                if info.seasonNumber < season {
+                if info.seasonNumber > 0, info.seasonNumber < season {
                     offset += info.episodeCount
                 }
             }

@@ -43,6 +43,7 @@ struct SettingsView: View {
                 friendsSection
                 advancedSection
                 unmatchedSection
+                syncDiagnosticsSection
                 backgroundSection
                 signingSection
                 aboutSection
@@ -204,6 +205,18 @@ struct SettingsView: View {
             .buttonStyle(.borderedProminent)
             .tint(.purple)
             .disabled(store.stremioSyncing)
+
+            Button {
+                Task { await store.syncStremio(forceFullResync: true) }
+            } label: {
+                Label("إعادة فحص كاملة", systemImage: "arrow.clockwise.circle")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(store.stremioSyncing)
+            Text("لو شاهدت حلقة في Stremio وما انحسبت عندنا، إعادة الفحص الكاملة تعيد تقييم كل العناصر وتحسب المشاهد فعليًا، بدون ما ترجّع حلقات أزلتها يدويًا.")
+                .font(.footnote)
+                .foregroundColor(.secondary)
 
             Button(role: .destructive) {
                 store.disconnectStremio()
@@ -919,6 +932,41 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - Sync diagnostics (2.6)
+
+    private var syncDiagnosticsSection: some View {
+        Section {
+            if store.syncDiagnostics.isEmpty {
+                Text("بعد أول مزامنة Stremio بيظهر هنا وش صار مع كل عنصر وليش، بلغة بسيطة.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            } else {
+                Button {
+                    UIPasteboard.general.string = store.syncDiagnostics
+                        .map { "\($0.title): \($0.message)" }
+                        .joined(separator: "\n")
+                } label: {
+                    Label("نسخ سجل التشخيص", systemImage: "doc.on.doc")
+                }
+                ForEach(store.syncDiagnostics) { entry in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(entry.title)
+                            .font(.subheadline.weight(.semibold))
+                        Text(entry.message)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        } header: {
+            Text("سجل تشخيص المزامنة")
+        } footer: {
+            Text("آخر مزامنة فقط. السجل ما فيه مفاتيح ولا توكنات، وتقدر تنسخه وترسله لو حلقة ما انحسبت.")
+        }
+    }
+
     // MARK: - Background refresh
 
     private var backgroundSection: some View {
@@ -991,7 +1039,7 @@ struct SettingsView: View {
             HStack {
                 Text("Anitr")
                 Spacer()
-                Text("الإصدار 2.5")
+                Text("الإصدار 2.6")
                     .foregroundColor(.secondary)
             }
             Text("قائمتك ومفاتيحك محفوظة على جهازك فقط.")

@@ -206,4 +206,54 @@ final class ProgressLogicTests: XCTestCase {
         XCTAssertEqual(
             ExternalSyncService.convertedScore(rating: 8.5, format: "POINT_10_DECIMAL"), 8.5)
     }
+
+    // MARK: Anitr 2.6 baseline-adoption regression (JoJo S1E2)
+
+    @MainActor
+    func testFirstSyncWithoutBaselineAppliesWatchedEpisodes() {
+        // Entry exists locally (added manually / from unmatched)
+        // with episode 1 counted and NO Stremio baseline. Stremio
+        // marks {1,2} watched (eye). Old code adopted {1,2} as
+        // baseline without applying, losing episode 2 forever.
+        let store = Store()
+        var entry = AnimeEntry(
+            stremioId: "tt2359707", title: "JoJo", totalEpisodes: 26,
+            status: .watching)
+        entry.setWatchedSet([1])
+        store.addOrUpdate(entry, source: .manual)
+
+        var candidate = entry
+        candidate.id = UUID()
+        candidate.lastSyncedStremioEpisodeNumbers = [1, 2]
+        let merged = store.addOrUpdate(candidate, source: .stremio)
+        XCTAssertEqual(merged.watchedSet, [1, 2])
+        XCTAssertEqual(merged.lastSyncedStremioEpisodeNumbers, [1, 2])
+    }
+
+    @MainActor
+    func testFullResyncRecoversBaselineGapButNotManualRemoval() {
+        let store = Store()
+        var entry = AnimeEntry(
+            stremioId: "kitsu:997", title: "Gap", totalEpisodes: 12,
+            status: .watching)
+        entry.setWatchedSet([1, 3])
+        entry.lastSyncedStremioEpisodeNumbers = [1, 2, 3]
+        store.addOrUpdate(entry, source: .manual)
+
+        // User un-watches episode 3 by hand.
+        var corrected = store.entries.first { $0.stremioId == "kitsu:997" }!
+        corrected.setWatchedSet([1])
+        store.update(corrected)
+
+        var candidate = corrected
+        candidate.id = UUID()
+        candidate.lastSyncedStremioEpisodeNumbers = [1, 2, 3]
+        // Normal sync: baseline delta is empty, gap stays.
+        var merged = store.addOrUpdate(candidate, source: .stremio)
+        XCTAssertEqual(merged.watchedSet, [1])
+        // Full resync recovers 2, but 3 was manually removed.
+        merged = store.addOrUpdate(
+            candidate, source: .stremio, forceStremioReconcile: true)
+        XCTAssertEqual(merged.watchedSet, [1, 2])
+    }
 }

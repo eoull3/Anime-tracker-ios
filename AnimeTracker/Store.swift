@@ -22,6 +22,9 @@ final class Store: ObservableObject {
     /// Stremio items that could not be matched/imported, with the
     /// reason. Shown in Settings; never skipped silently.
     @Published private(set) var unmatchedItems: [UnmatchedStremioItem] = []
+    /// What the last Stremio sync did per item and why (Anitr 2.6),
+    /// shown in Settings and copyable. No secrets ever included.
+    @Published private(set) var syncDiagnostics: [SyncDiagnosticEntry] = []
     /// Arabic message describing a data recovery, when one happened
     /// while loading (corrupt file quarantined / backup restored).
     @Published var dataRecoveryMessage: String?
@@ -164,6 +167,7 @@ final class Store: ObservableObject {
     private static let recommendationsCacheDateKey = "recommendationsCacheDateV1"
     private static let recommendationsFingerprintKey = "recommendationsFingerprintV1"
     private static let dismissedRecommendationsKey = "dismissedRecommendationsV1"
+    private static let syncDiagnosticsKey = "syncDiagnosticsV1"
 
     private let tmdbService = TMDBService()
     private let stremioService = StremioService()
@@ -179,6 +183,10 @@ final class Store: ObservableObject {
         let loadedUnmatched = Self.loadSafely(
             [UnmatchedStremioItem].self, from: Self.unmatchedFileURL, label: "العناصر غير المطابقة")
         unmatchedItems = loadedUnmatched.values
+        if let data = UserDefaults.standard.data(forKey: Self.syncDiagnosticsKey),
+           let decoded = try? JSONDecoder().decode([SyncDiagnosticEntry].self, from: data) {
+            syncDiagnostics = decoded
+        }
         let recoveryMessages = [loadedEntries.message, loadedEvents.message, loadedUnmatched.message]
             .compactMap { $0 }
         dataRecoveryMessage = recoveryMessages.isEmpty ? nil : recoveryMessages.joined(separator: "\n")
@@ -595,6 +603,17 @@ final class Store: ObservableObject {
     func setHidden(_ entry: AnimeEntry, hidden: Bool) {
         guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
         entries[index].hiddenFromTracking = hidden ? true : nil
+        if !hidden {
+            // Episodes watched while hidden advanced the baseline
+            // without being applied; rewind it to what is actually
+            // counted locally so the next sync picks them up
+            // (manually removed episodes stay removed). Anitr 2.6.
+            let counted = entries[index].watchedSet
+            entries[index].lastSyncedStremioEpisodeNumbers =
+                entries[index].lastSyncedStremioEpisodeNumbers?
+                    .filter { counted.contains($0) }
+            entries[index].lastStremioFingerprint = nil
+        }
         saveEntries()
         Task { await refreshNotifications() }
     }
@@ -613,6 +632,9 @@ final class Store: ObservableObject {
         guard newSet.contains(episode) else { return }
         newSet.remove(episode)
         updated.setWatchedSet(newSet)
+        var removed = Set(updated.manuallyRemovedEpisodeNumbers ?? [])
+        removed.insert(episode)
+        updated.manuallyRemovedEpisodeNumbers = removed.sorted()
         if updated.status == .completed {
             updated.status = newSet.isEmpty ? .plan : .watching
         }
@@ -683,7 +705,8 @@ final class Store: ObservableObject {
     func addOrUpdate(
         _ candidate: AnimeEntry,
         source: WatchSource = .manual,
-        historicalImport: Bool = false
+        historicalImport: Bool = false,
+        forceStremioReconcile: Bool = false
     ) -> AnimeEntry {
         guard let index = index(matching: candidate) else {
             var inserted = candidate
@@ -750,6 +773,7 @@ final class Store: ObservableObject {
         merged.lastAniListUploadFingerprint = existing.lastAniListUploadFingerprint
         merged.lastMALUploadFingerprint = existing.lastMALUploadFingerprint
         merged.hiddenFromTracking = existing.hiddenFromTracking
+        merged.manuallyRemovedEpisodeNumbers = existing.manuallyRemovedEpisodeNumbers
         merged.upcomingEpisodes = candidate.upcomingEpisodes ?? existing.upcomingEpisodes
         if existing.matchManuallyCorrected == true {
             // User corrected this match by hand: sync updates
@@ -778,19 +802,24 @@ final class Store: ObservableObject {
         var newSet = oldSet
         if source == .stremio {
             let remoteSet = Set(candidate.lastSyncedStremioEpisodeNumbers ?? [])
-            if let baseline = existing.lastSyncedStremioEpisodeNumbers {
-                // Only genuinely new remote episodes are applied.
-                newSet.formUnion(remoteSet.subtracting(Set(baseline)))
-            } else if oldSet.isEmpty {
-                // First sync of an untouched entry: take remote as-is.
-                newSet = remoteSet
+            let manuallyRemoved = Set(existing.manuallyRemovedEpisodeNumbers ?? [])
+            if let baseline = existing.lastSyncedStremioEpisodeNumbers,
+               !forceStremioReconcile {
+                // Only genuinely new remote episodes are applied,
+                // and never ones the user un-watched by hand.
+                newSet.formUnion(
+                    remoteSet.subtracting(Set(baseline)).subtracting(manuallyRemoved))
+            } else {
+                // No baseline yet (first sync, entry added manually
+                // or from the unmatched list, legacy pre-2.3 entry)
+                // or an explicit full resync: apply everything
+                // Stremio says is watched, except manual removals.
+                // The old behaviour adopted the remote set as the
+                // baseline without applying it when local progress
+                // was non-empty, which silently lost episodes
+                // forever (JoJo S1E2, Anitr 2.6 fix).
+                newSet.formUnion(remoteSet.subtracting(manuallyRemoved))
             }
-            // Legacy entry with progress but no baseline (pre-2.3):
-            // keep local progress exactly as the user left it and
-            // adopt the remote set as the baseline, so a correction
-            // made before upgrading is not undone. Episodes watched
-            // in Stremio before the upgrade but never synced will
-            // be picked up when the next new episode appears.
             merged.lastSyncedStremioEpisodeNumbers = remoteSet.sorted()
             merged.lastStremioFingerprint = candidate.lastStremioFingerprint
                 ?? existing.lastStremioFingerprint
@@ -880,6 +909,15 @@ final class Store: ObservableObject {
         if updated.upcomingEpisodes == nil {
             updated.upcomingEpisodes = old.upcomingEpisodes
         }
+        if updated.watchedSet != old.watchedSet {
+            var removed = Set(old.manuallyRemovedEpisodeNumbers ?? [])
+            removed.formUnion(old.watchedSet.subtracting(updated.watchedSet))
+            removed.subtract(updated.watchedSet.subtracting(old.watchedSet))
+            updated.manuallyRemovedEpisodeNumbers =
+                removed.isEmpty ? nil : removed.sorted()
+        } else if updated.manuallyRemovedEpisodeNumbers == nil {
+            updated.manuallyRemovedEpisodeNumbers = old.manuallyRemovedEpisodeNumbers
+        }
         entries[index] = updated
         saveEntries()
         reconcileEvents(
@@ -931,6 +969,12 @@ final class Store: ObservableObject {
         newSet: Set<Int>
     ) {
         updated.setWatchedSet(newSet)
+        // Remember explicit un-watching so sync never re-adds it;
+        // re-watching by hand clears the mark (Anitr 2.6).
+        var removed = Set(updated.manuallyRemovedEpisodeNumbers ?? [])
+        removed.formUnion(oldSet.subtracting(newSet))
+        removed.subtract(newSet.subtracting(oldSet))
+        updated.manuallyRemovedEpisodeNumbers = removed.isEmpty ? nil : removed.sorted()
         let gained = !newSet.subtracting(oldSet).isEmpty
         if gained {
             updated.lastWatched = Date()
@@ -2483,6 +2527,9 @@ final class Store: ObservableObject {
             state?.videoId ?? "",
             state?.watched ?? "",
             state?.flaggedWatched == true ? "flagged" : "",
+            state?.timeWatched.map { String(Int($0)) } ?? "",
+            state?.overallTimeWatched.map { String(Int($0)) } ?? "",
+            state?.timesWatched.map(String.init) ?? "",
             ratioBucket,
             "thr\(watchThresholdPercent)",
             hasTMDBKey ? "tmdb" : "notmdb"
@@ -2497,8 +2544,13 @@ final class Store: ObservableObject {
     /// when possible, items process with bounded parallelism, and
     /// anything that cannot be matched lands in `unmatchedItems`
     /// with a reason instead of being skipped silently.
+    /// - Parameter forceFullResync: «إعادة فحص كاملة» — reprocess
+    ///   every item bypassing the unchanged fingerprint and apply
+    ///   everything Stremio marks watched (except episodes the
+    ///   user un-watched by hand), recovering episodes a previous
+    ///   baseline adopted without applying.
     @discardableResult
-    func syncStremio() async -> Bool {
+    func syncStremio(forceFullResync: Bool = false) async -> Bool {
         guard !stremioSyncing else { return false }
         guard let authKey = Keychain.load(account: Self.stremioAuthAccount) else {
             stremioConnected = false
@@ -2518,13 +2570,37 @@ final class Store: ObservableObject {
 
             var toProcess: [StremioLibraryItem] = []
             var skippedUnchanged = 0
+            var diagnostics: [SyncDiagnosticEntry] = []
+            let syncDate = Date()
+            func diagnose(_ title: String, _ message: String) {
+                diagnostics.append(SyncDiagnosticEntry(
+                    date: syncDate, title: title, message: message))
+            }
             for item in candidates {
                 let print = fingerprint(for: item)
-                if let existing = entries.first(where: { $0.stremioId == item.id }),
+                let existing = entries.first(where: { $0.stremioId == item.id })
+                // Never fingerprint-skip an entry whose baseline
+                // contains episodes not counted locally (and not
+                // manually removed): that is exactly how a watched
+                // episode stayed lost (Anitr 2.6).
+                let baselineGap: Bool = {
+                    guard let existing,
+                          let baseline = existing.lastSyncedStremioEpisodeNumbers
+                    else { return false }
+                    let removed = Set(existing.manuallyRemovedEpisodeNumbers ?? [])
+                    return !Set(baseline).subtracting(existing.watchedSet)
+                        .subtracting(removed).isEmpty
+                }()
+                if !forceFullResync,
+                   let existing,
                    existing.lastStremioFingerprint == print,
+                   existing.lastSyncedStremioEpisodeNumbers != nil,
+                   !baselineGap,
                    existing.totalEpisodes > 0 || existing.isMovie,
                    existing.seasons != nil || !hasTMDBKey || existing.tmdbId == nil {
                     skippedUnchanged += 1
+                    diagnose(existing.title,
+                             "لم يتغيّر في Stremio منذ آخر مزامنة، فتخطّيناه.")
                 } else {
                     toProcess.append(item)
                 }
@@ -2562,11 +2638,17 @@ final class Store: ObservableObject {
                 switch outcome {
                 case .entry(let entry):
                     let existingIndex = index(matching: entry)
-                    let oldSet = existingIndex.map { entries[$0].watchedSet } ?? []
-                    let hadBaseline = existingIndex.map {
-                        entries[$0].lastSyncedStremioEpisodeNumbers != nil
-                    } ?? false
-                    let merged = addOrUpdate(entry, source: .stremio)
+                    let existingEntry = existingIndex.map { entries[$0] }
+                    let oldSet = existingEntry?.watchedSet ?? []
+                    let hadBaseline = existingEntry?
+                        .lastSyncedStremioEpisodeNumbers != nil
+                    let merged = addOrUpdate(
+                        entry, source: .stremio,
+                        forceStremioReconcile: forceFullResync)
+                    diagnoseStremioOutcome(
+                        candidate: entry, existing: existingEntry,
+                        merged: merged, forceFullResync: forceFullResync,
+                        diagnose: diagnose)
                     if existingIndex != nil, hadBaseline, !merged.isHiddenFromTracking {
                         for episode in merged.watchedSet.subtracting(oldSet).sorted() {
                             newlyTracked.append(
@@ -2576,11 +2658,16 @@ final class Store: ObservableObject {
                     updatedCount += 1
                 case .unmatched(let item):
                     newUnmatched.append(item)
+                    diagnose(item.name, "لم يُطابق: \(item.reason)")
                 case .nonAnime:
                     nonAnimeCount += 1
                 }
             }
             mergeUnmatched(newUnmatched, seenIds: Set(candidates.map { $0.id }))
+            syncDiagnostics = Array(diagnostics.prefix(300))
+            if let data = try? JSONEncoder().encode(syncDiagnostics) {
+                UserDefaults.standard.set(data, forKey: Self.syncDiagnosticsKey)
+            }
 
             lastSyncDate = Date()
             if let lastSyncDate {
@@ -2631,6 +2718,54 @@ final class Store: ObservableObject {
                 entryCount: Set(newlyTracked.map(\.entryId)).count
             )
         }
+    }
+
+    /// Plain-Arabic explanation of one Stremio item's sync outcome
+    /// for the diagnostic log (Anitr 2.6). No ids/secrets included.
+    private func diagnoseStremioOutcome(
+        candidate: AnimeEntry,
+        existing: AnimeEntry?,
+        merged: AnimeEntry,
+        forceFullResync: Bool,
+        diagnose: (String, String) -> Void
+    ) {
+        let remote = Set(candidate.lastSyncedStremioEpisodeNumbers ?? [])
+        let gained = merged.watchedSet.subtracting(existing?.watchedSet ?? [])
+        func list(_ set: Set<Int>) -> String {
+            set.sorted().map(String.init).joined(separator: "، ")
+        }
+        if merged.isHiddenFromTracking {
+            diagnose(merged.title,
+                     "مخفي من التتبع، فلم نغيّر تقدّمه. عند إلغاء الإخفاء ستُحسب حلقاته المشاهدة.")
+            return
+        }
+        guard let existing else {
+            diagnose(merged.title, remote.isEmpty
+                ? "أُضيف من Stremio، ولا حلقات مشاهدة بعد."
+                : "أُضيف من Stremio وحُسبت حلقاته المشاهدة: \(list(remote)).")
+            return
+        }
+        let removed = Set(existing.manuallyRemovedEpisodeNumbers ?? [])
+        let blocked = remote.intersection(removed)
+        let stillMissing = remote.subtracting(merged.watchedSet).subtracting(removed)
+        var parts: [String] = []
+        if !gained.isEmpty {
+            parts.append(forceFullResync
+                ? "إعادة فحص كاملة: حُسبت حلقات كانت مشاهدة في Stremio وغير محسوبة: \(list(gained))."
+                : "حُسبت حلقات جديدة مشاهدة في Stremio: \(list(gained)).")
+        }
+        if !stillMissing.isEmpty {
+            parts.append("حلقات مشاهدة في Stremio لكنها ضمن خط الأساس السابق ولم تكن محسوبة محليًا: \(list(stillMissing)). استخدم «إعادة فحص كاملة» لحسابها.")
+        }
+        if !blocked.isEmpty {
+            parts.append("حلقات مشاهدة في Stremio لكنك أزلتها يدويًا، فلم نعدها: \(list(blocked)).")
+        }
+        if parts.isEmpty {
+            parts.append(remote.isEmpty
+                ? "لا حلقات مشاهدة في Stremio بعد."
+                : "لا حلقات جديدة؛ المحسوب عندنا يطابق Stremio.")
+        }
+        diagnose(merged.title, parts.joined(separator: " "))
     }
 
     private func mergeUnmatched(_ newItems: [UnmatchedStremioItem], seenIds: Set<String>) {

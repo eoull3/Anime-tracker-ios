@@ -168,6 +168,10 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     /// AniList / MAL sync and next-episode refresh. Progress is
     /// kept untouched; only the Stremio baseline/fingerprint move.
     var hiddenFromTracking: Bool?
+    /// Episodes the user explicitly un-watched by hand (Anitr 2.6).
+    /// Stremio sync never re-adds these, even on a full resync, so
+    /// a manual correction downwards survives every merge path.
+    var manuallyRemovedEpisodeNumbers: [Int]?
     /// Next/last episodes with air dates (absolute numbering),
     /// sorted by air date, deduplicated by episode. May include
     /// the most recently aired episode; filter by date for
@@ -212,6 +216,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         lastAniListUploadFingerprint: String? = nil,
         lastMALUploadFingerprint: String? = nil,
         hiddenFromTracking: Bool? = nil,
+        manuallyRemovedEpisodeNumbers: [Int]? = nil,
         upcomingEpisodes: [UpcomingEpisode]? = nil
     ) {
         self.id = id
@@ -251,6 +256,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         self.lastAniListUploadFingerprint = lastAniListUploadFingerprint
         self.lastMALUploadFingerprint = lastMALUploadFingerprint
         self.hiddenFromTracking = hiddenFromTracking
+        self.manuallyRemovedEpisodeNumbers = manuallyRemovedEpisodeNumbers
         self.upcomingEpisodes = upcomingEpisodes
         normalizeProgress()
     }
@@ -267,7 +273,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         case seasons, externalSeasonMappings, mediaKind
         case firstAirYear, englishTitle, matchManuallyCorrected
         case lastAniListUploadFingerprint, lastMALUploadFingerprint
-        case hiddenFromTracking, upcomingEpisodes
+        case hiddenFromTracking, manuallyRemovedEpisodeNumbers, upcomingEpisodes
     }
 
     /// Tolerant decoding: every field falls back to a safe default
@@ -315,6 +321,8 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         lastAniListUploadFingerprint = try container.decodeIfPresent(String.self, forKey: .lastAniListUploadFingerprint)
         lastMALUploadFingerprint = try container.decodeIfPresent(String.self, forKey: .lastMALUploadFingerprint)
         hiddenFromTracking = try container.decodeIfPresent(Bool.self, forKey: .hiddenFromTracking)
+        manuallyRemovedEpisodeNumbers = try container.decodeIfPresent(
+            [Int].self, forKey: .manuallyRemovedEpisodeNumbers)
         upcomingEpisodes = try container.decodeIfPresent([UpcomingEpisode].self, forKey: .upcomingEpisodes)
         normalizeProgress()
     }
@@ -350,6 +358,10 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         watchedEpisodes = set.count
         if let baseline = lastSyncedStremioEpisodeNumbers {
             lastSyncedStremioEpisodeNumbers = Array(Set(baseline.filter { $0 > 0 })).sorted()
+        }
+        if let removed = manuallyRemovedEpisodeNumbers {
+            let cleaned = Array(Set(removed.filter { $0 > 0 && !set.contains($0) })).sorted()
+            manuallyRemovedEpisodeNumbers = cleaned.isEmpty ? nil : cleaned
         }
         upcomingEpisodes = Self.normalizedUpcoming(upcomingEpisodes)
     }
@@ -1130,4 +1142,15 @@ struct CinemetaVideo: Codable, Identifiable {
     var episodeNumber: Int? {
         episode ?? number
     }
+}
+
+
+/// One line of the sync diagnostic log (Anitr 2.6): what the last
+/// Stremio sync did with one item and why, in plain Arabic. Never
+/// contains keys, tokens or auth data.
+struct SyncDiagnosticEntry: Codable, Identifiable, Equatable {
+    var id: UUID = UUID()
+    var date: Date
+    var title: String
+    var message: String
 }
