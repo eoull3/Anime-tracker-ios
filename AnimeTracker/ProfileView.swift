@@ -177,15 +177,47 @@ struct AppleSignInSection: View {
     }
 }
 
-// MARK: - Profile page
+// MARK: - Profile page (Anitr 3.2)
+//
+// Rich profile: large banner with circular share/settings
+// buttons, overlapping avatar, edit button, name + @username,
+// real stats cards, monthly summary card, hexagonal
+// achievement badges, favorites grid, and a designed "more"
+// link list (stats, lists, friends, news, settings) so no
+// plain overflow menu is needed. No followers/following —
+// Anitr has no social graph. All numbers come from the
+// app's own records only.
+
+private struct HexagonShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let w = rect.width, h = rect.height
+        let points = [
+            CGPoint(x: w * 0.5, y: 0), CGPoint(x: w, y: h * 0.25),
+            CGPoint(x: w, y: h * 0.75), CGPoint(x: w * 0.5, y: h),
+            CGPoint(x: 0, y: h * 0.75), CGPoint(x: 0, y: h * 0.25)
+        ]
+        path.move(to: points[0])
+        for point in points.dropFirst() { path.addLine(to: point) }
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct ProfileAchievement: Identifiable {
+    let id: String
+    let title: String
+    let icon: String
+    let unlocked: Bool
+    let progress: String
+}
 
 struct ProfileView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
 
-    @State private var usernameDraft = ""
-    @State private var usernameSavedMessage: String?
     @State private var pickerTarget: ProfileImageTarget?
+    @State private var showingEdit = false
 
     private let favoriteColumns = [
         GridItem(.flexible(), spacing: 14),
@@ -197,195 +229,334 @@ struct ProfileView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
-                usernameSection
-                statsSection
+                identitySection
+                statsCards
+                monthlyCard
+                achievementsSection
                 favoritesSection
+                moreSection
                 appleSection
             }
             .padding(.bottom, 28)
         }
         .ignoresSafeArea(edges: .top)
-        .navigationTitle("الملف الشخصي")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    dismiss()
-                } label: {
-                    Label("إغلاق", systemImage: "xmark.circle.fill")
-                }
-            }
-        }
-        .onAppear {
-            usernameDraft = store.profileUsername
-        }
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $pickerTarget) { target in
             NavigationStack {
                 ProfileImagePickerView(target: target)
                     .environmentObject(store)
             }
         }
+        .sheet(isPresented: $showingEdit) {
+            NavigationStack {
+                EditProfileView(pickerTarget: $pickerTarget)
+                    .environmentObject(store)
+            }
+        }
     }
 
-    // MARK: Header (banner + avatar + name)
+    // MARK: Header (banner + overlapping avatar)
 
     private var header: some View {
-        ZStack(alignment: .bottomLeading) {
-            ProfileBannerView(height: 250)
-
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .bottom, spacing: 14) {
-                    ZStack(alignment: .bottomTrailing) {
-                        ProfileAvatarView(size: 96)
-                        Button {
-                            pickerTarget = .avatar
-                        } label: {
-                            Image(systemName: "camera.fill")
-                                .font(.caption.bold())
-                                .foregroundColor(.white)
-                                .padding(7)
-                                .background(Color.accentColor, in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("تغيير صورة الملف الشخصي")
-                    }
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(store.profileDisplayName)
-                            .font(.title2.bold())
-                            .foregroundColor(.white)
-                            .lineLimit(1)
-                            .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
-                        Text(store.appleSignedIn
-                             ? "مسجّل بـ Apple • هوية محلية"
-                             : "ضيف • كل بياناتك على جهازك")
-                            .font(.caption.bold())
-                            .foregroundColor(.white.opacity(0.9))
-                        Text("\(store.visibleEntries.count) عمل • \(store.favoriteEntries.count) مفضلة • \(completedCount) مكتمل")
-                            .font(.caption)
-                            .foregroundColor(.white.opacity(0.85))
-                    }
-                    Spacer()
+        ZStack(alignment: .topLeading) {
+            ProfileBannerView(height: 240)
+            HStack(spacing: 10) {
+                Spacer()
+                ShareLink(item: shareText) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .frame(width: 42, height: 42)
+                        .background(Color.black.opacity(0.45), in: Circle())
                 }
-
-                Button {
-                    pickerTarget = .banner
+                .accessibilityLabel("مشاركة ملخص الملف الشخصي")
+                NavigationLink {
+                    SettingsView()
                 } label: {
-                    Label("تغيير الخلفية", systemImage: "photo.on.rectangle.angled")
-                        .font(.footnote.bold())
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(.ultraThinMaterial, in: Capsule())
+                    Image(systemName: "gearshape.fill")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .frame(width: 42, height: 42)
+                        .background(Color.black.opacity(0.45), in: Circle())
+                }
+                .accessibilityLabel("الإعدادات")
+            }
+            .padding(.top, 54)
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private var shareText: String {
+        "\(store.profileDisplayName) على Anitr: \(watchedEpisodesTotal) حلقة، \(movieCount) فيلم أنمي، \(store.favoriteEntries.count) مفضلة."
+    }
+
+    private var identitySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 14) {
+                ProfileAvatarView(size: 104)
+                    .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 4))
+                Spacer()
+                Button {
+                    showingEdit = true
+                } label: {
+                    Text("تعديل الملف الشخصي")
+                        .font(.subheadline.bold())
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(Color.secondary.opacity(0.16), in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 14)
+            .padding(.top, -52)
+
+            HStack(spacing: 6) {
+                Text(store.profileDisplayName)
+                    .font(.title.bold())
+                    .lineLimit(1)
+                if store.appleSignedIn {
+                    Image(systemName: "checkmark.seal.fill")
+                        .foregroundColor(Color.accentColor)
+                        .accessibilityLabel("مسجّل بـ Apple")
+                }
+            }
+            if !store.profileUsername.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text("@\(store.profileUsername.trimmingCharacters(in: .whitespaces))")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .environment(\.layoutDirection, .leftToRight)
+            }
+            HStack(spacing: 14) {
+                Label("\(store.visibleEntries.count) عمل", systemImage: "play.rectangle.fill")
+                Label("\(completedCount) مكتمل", systemImage: "checkmark.seal.fill")
+                if let joinedText {
+                    Label(joinedText, systemImage: "calendar")
+                }
+            }
+            .font(.footnote)
+            .foregroundColor(.secondary)
+            Text(store.appleSignedIn
+                 ? "مسجّل بـ Apple • هوية محلية على جهازك"
+                 : "ضيف • كل بياناتك على جهازك")
+                .font(.caption.bold())
+                .foregroundColor(.secondary)
         }
+        .padding(.horizontal, 16)
+    }
+
+    /// Earliest recorded watch, shown as the tracking start.
+    /// Omitted when there is no record — never invented.
+    private var joinedText: String? {
+        guard let first = store.watchEvents.map(\.date).min() else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ar")
+        formatter.dateFormat = "MMMM yyyy"
+        return "يتتبع منذ \(formatter.string(from: first))"
     }
 
     private var completedCount: Int {
         store.visibleEntries.filter { $0.status == .completed || $0.isFinished }.count
     }
 
-    // MARK: Username
+    // MARK: Stats cards (real records only)
 
-    private var usernameSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("اليوزرنيم", systemImage: "person.text.rectangle.fill")
-                .font(.title3.bold())
-            HStack(spacing: 10) {
-                TextField("اكتب اسمك أو يوزرنيمك", text: $usernameDraft)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    .submitLabel(.done)
-                    .onSubmit { saveUsername() }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 11)
-                    .background(Color.secondary.opacity(0.12))
-                    .cornerRadius(12)
-                Button("حفظ") { saveUsername() }
-                    .font(.headline)
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color.accentColor)
-            }
-            Text("يظهر في رأس الرئيسية والملف الشخصي وينحفظ على جهازك فقط. إذا سجّلت بـ Apple وكان فارغًا، ينعبّى من اسم Apple تلقائيًا.")
-                .font(.caption)
-                .foregroundColor(.secondary)
-            if let usernameSavedMessage {
-                Text(usernameSavedMessage)
-                    .font(.footnote)
-                    .foregroundColor(.green)
-            }
-        }
-        .padding(.horizontal, 16)
+    private var movieEntries: [AnimeEntry] {
+        store.visibleEntries.filter { $0.isMovie }
     }
 
-    private func saveUsername() {
-        let trimmed = usernameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        store.profileUsername = trimmed
-        usernameDraft = trimmed
-        usernameSavedMessage = trimmed.isEmpty
-            ? "مسحنا اليوزرنيم، بيظهر اسم Apple أو «ضيف»."
-            : "انحفظ اليوزرنيم «\(trimmed)»."
+    private var movieCount: Int {
+        movieEntries.filter { $0.watchedEpisodes > 0 || $0.isFinished }.count
     }
-
-    // MARK: Stats
 
     private var watchedEpisodesTotal: Int {
-        store.visibleEntries.reduce(0) { $0 + $1.watchedEpisodes }
+        store.visibleEntries.filter { !$0.isMovie }
+            .reduce(0) { $0 + $1.watchedEpisodes }
     }
 
-    private var knownWatchMinutes: Int {
-        let runtimeById = Dictionary(
-            store.entries.map { ($0.id, $0.episodeRuntimeMinutes) },
-            uniquingKeysWith: { first, _ in first })
-        return store.watchEvents
-            .filter { $0.isHistorical != true }
-            .reduce(0) { total, event in
-                let duration: Int
-                if let known = event.durationMinutes {
-                    duration = known
-                } else if let runtime = runtimeById[event.entryId] ?? nil {
-                    duration = runtime
-                } else {
-                    duration = 0
-                }
-                return total + duration
+    private func knownMinutes(moviesOnly: Bool) -> Int {
+        let byId = Dictionary(store.entries.map { ($0.id, $0) },
+                              uniquingKeysWith: { first, _ in first })
+        var total = 0
+        for event in store.watchEvents where event.isHistorical != true {
+            guard let entry = byId[event.entryId],
+                  entry.isMovie == moviesOnly else { continue }
+            if let known = event.durationMinutes {
+                total += known
+            } else if let runtime = entry.episodeRuntimeMinutes {
+                total += runtime
             }
+        }
+        return total
     }
 
-    private var statsSection: some View {
+    private func daysHoursText(_ minutes: Int) -> String {
+        if minutes <= 0 { return "غير معروفة" }
+        let days = minutes / 1440
+        let hours = (minutes % 1440) / 60
+        if days > 0 { return "\(days) يوم و\(hours) ساعة" }
+        return MonthlySummaryData.formatMinutes(minutes)
+    }
+
+    private var statsCards: some View {
         HStack(spacing: 10) {
-            statChip(value: "\(store.visibleEntries.count)", title: "عمل", icon: "play.rectangle.fill")
-            statChip(value: "\(watchedEpisodesTotal)", title: "حلقة", icon: "checkmark.circle.fill")
-            statChip(
-                value: MonthlySummaryData.formatMinutes(knownWatchMinutes),
-                title: "مشاهدة معروفة المدة",
-                icon: "clock.fill")
-            statChip(value: "\(store.currentStreakDays())", title: "يوم سلسلة", icon: "flame.fill")
+            statCard(title: "أفلام أنمي", value: "\(movieCount)")
+            statCard(title: "وقت الأفلام", value: daysHoursText(knownMinutes(moviesOnly: true)))
+            statCard(title: "حلقات", value: "\(watchedEpisodesTotal)")
+            statCard(title: "وقت المشاهدة",
+                     value: daysHoursText(knownMinutes(moviesOnly: false)
+                                          + knownMinutes(moviesOnly: true)))
         }
         .padding(.horizontal, 16)
     }
 
-    private func statChip(value: String, title: String, icon: String) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: icon)
-                .foregroundColor(Color.accentColor)
-            Text(value)
-                .font(.subheadline.bold())
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+    private func statCard(title: String, value: String) -> some View {
+        VStack(spacing: 5) {
             Text(title)
                 .font(.caption2)
                 .foregroundColor(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+            Text(value)
+                .font(.headline.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
+        .padding(.vertical, 14)
+        .padding(.horizontal, 4)
         .background(Color.secondary.opacity(0.10))
         .cornerRadius(16)
+    }
+
+    // MARK: Monthly summary card
+
+    private var monthlyCard: some View {
+        NavigationLink {
+            MonthlySummaryView()
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "calendar.badge.clock")
+                    .font(.title)
+                    .foregroundColor(.white)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("الملخص الشهري")
+                        .font(.caption.bold())
+                        .foregroundColor(.white.opacity(0.85))
+                    Text("ملخص شهرك الخاص بك")
+                        .font(.title3.bold())
+                        .foregroundColor(.white)
+                    Text("شهرك في بطاقات ومنصة تتويج، جاهز للمشاركة")
+                        .font(.footnote)
+                        .foregroundColor(.white.opacity(0.85))
+                }
+                Spacer()
+                Image(systemName: "chevron.left")
+                    .foregroundColor(.white.opacity(0.8))
+            }
+            .padding(18)
+            .background(
+                LinearGradient(colors: [Color.accentColor,
+                                        Color.accentColor.opacity(0.55),
+                                        Color.pink.opacity(0.55)],
+                               startPoint: .topLeading,
+                               endPoint: .bottomTrailing))
+            .cornerRadius(20)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+    }
+
+    // MARK: Achievements (hexagonal badges)
+
+    private var achievements: [ProfileAchievement] {
+        let activity = store.watchEvents.filter { $0.isHistorical != true }
+        let total = activity.count
+        let calendar = Calendar.current
+        var perDay: [Date: Int] = [:]
+        for event in activity {
+            perDay[calendar.startOfDay(for: event.date), default: 0] += 1
+        }
+        let maxDay = perDay.values.max() ?? 0
+        let streak = store.currentStreakDays()
+        return [
+            ProfileAchievement(id: "first", title: "أول حلقة", icon: "play.fill",
+                               unlocked: total >= 1, progress: "\(min(total, 1)) / 1"),
+            ProfileAchievement(id: "week", title: "أسبوع متواصل", icon: "flame.fill",
+                               unlocked: streak >= 7, progress: "\(min(streak, 7)) / 7"),
+            ProfileAchievement(id: "marathon", title: "ماراثون", icon: "bolt.fill",
+                               unlocked: maxDay >= 10, progress: "\(min(maxDay, 10)) / 10"),
+            ProfileAchievement(id: "hundred", title: "مئة حلقة", icon: "trophy.fill",
+                               unlocked: total >= 100, progress: "\(min(total, 100)) / 100"),
+            ProfileAchievement(id: "finish", title: "إكمال أنمي", icon: "checkmark.seal.fill",
+                               unlocked: completedCount >= 1,
+                               progress: "\(min(completedCount, 1)) / 1"),
+            ProfileAchievement(id: "favorites", title: "عاشق الأنمي", icon: "heart.fill",
+                               unlocked: store.favoriteEntries.count >= 10,
+                               progress: "\(min(store.favoriteEntries.count, 10)) / 10"),
+            ProfileAchievement(id: "movies", title: "محب الأفلام", icon: "film.fill",
+                               unlocked: movieCount >= 5,
+                               progress: "\(min(movieCount, 5)) / 5"),
+            ProfileAchievement(id: "collector", title: "جامع الحلقات", icon: "archivebox.fill",
+                               unlocked: total >= 500, progress: "\(min(total, 500)) / 500")
+        ]
+    }
+
+    private var achievementsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("الإنجازات")
+                    .font(.title3.bold())
+                Text("\(achievements.filter(\.unlocked).count) / \(achievements.count)")
+                    .font(.caption.bold())
+                    .foregroundColor(.secondary)
+                Spacer()
+                NavigationLink {
+                    StatsView()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .foregroundColor(.secondary)
+                }
+                .accessibilityLabel("كل الإحصائيات والإنجازات")
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 16) {
+                    ForEach(achievements) { achievement in
+                        VStack(spacing: 6) {
+                            ZStack {
+                                HexagonShape()
+                                    .fill(achievement.unlocked
+                                          ? LinearGradient(
+                                              colors: [Color.yellow.opacity(0.95),
+                                                       Color.orange.opacity(0.85)],
+                                              startPoint: .top, endPoint: .bottom)
+                                          : LinearGradient(
+                                              colors: [Color.gray.opacity(0.45),
+                                                       Color.gray.opacity(0.25)],
+                                              startPoint: .top, endPoint: .bottom))
+                                    .frame(width: 72, height: 80)
+                                HexagonShape()
+                                    .stroke(Color.white.opacity(0.35), lineWidth: 2)
+                                    .frame(width: 60, height: 68)
+                                Image(systemName: achievement.icon)
+                                    .font(.title2.bold())
+                                    .foregroundColor(achievement.unlocked
+                                                     ? Color(red: 0.35, green: 0.22, blue: 0)
+                                                     : .secondary)
+                            }
+                            Text(achievement.title)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                            Text(achievement.unlocked ? "مفتوح" : achievement.progress)
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        .frame(width: 84)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .padding(.horizontal, 16)
     }
 
     // MARK: Favorites
@@ -405,7 +576,6 @@ struct ProfileView: View {
                     .foregroundColor(.pink)
                     .clipShape(Capsule())
             }
-
             if store.favoriteEntries.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "heart")
@@ -440,7 +610,6 @@ struct ProfileView: View {
                     AnimePosterView(entry: entry, width: 104, height: 148)
                 }
                 .buttonStyle(.plain)
-
                 Button {
                     store.toggleFavorite(entry)
                 } label: {
@@ -465,6 +634,71 @@ struct ProfileView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    // MARK: More (designed link list, replaces plain overflow)
+
+    private var moreSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("المزيد")
+                .font(.title3.bold())
+            VStack(spacing: 0) {
+                moreLink(title: "إحصائياتي", subtitle: "حلقات وساعات وسلسلة وإنجازات",
+                         icon: "chart.bar.fill", color: .purple) { StatsView() }
+                Divider().padding(.leading, 64)
+                moreLink(title: "بطاقة السنة", subtitle: "Wrapped سنوي قابل للمشاركة",
+                         icon: "party.popper.fill", color: .orange) { WrappedView() }
+                Divider().padding(.leading, 64)
+                moreLink(title: "قوائمي", subtitle: "قوائم مخصصة ومشاركتها",
+                         icon: "list.bullet.rectangle.fill", color: .teal) { CustomListsView() }
+                Divider().padding(.leading, 64)
+                moreLink(title: "الأصدقاء", subtitle: "تصدير واستيراد ومقارنة القوائم",
+                         icon: "person.2.fill", color: .blue) { FriendsView() }
+                Divider().padding(.leading, 64)
+                moreLink(title: "الأخبار", subtitle: "أخبار الأنمي وأخبار أعمالك",
+                         icon: "newspaper.fill", color: .pink) { NewsView() }
+                Divider().padding(.leading, 64)
+                moreLink(title: "الإعدادات", subtitle: "الربط والمزامنة والمظهر والنسخ الاحتياطي",
+                         icon: "gearshape.fill", color: .gray) { SettingsView() }
+            }
+            .background(Color.secondary.opacity(0.08))
+            .cornerRadius(18)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private func moreLink<Destination: View>(
+        title: String, subtitle: String, icon: String, color: Color,
+        @ViewBuilder destination: @escaping () -> Destination
+    ) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.headline)
+                    .foregroundColor(.white)
+                    .frame(width: 40, height: 40)
+                    .background(color, in: RoundedRectangle(cornerRadius: 11))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(.primary)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.left")
+                    .font(.caption.bold())
+                    .foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: Apple
 
     private var appleSection: some View {
@@ -477,6 +711,74 @@ struct ProfileView: View {
         .background(Color.secondary.opacity(0.08))
         .cornerRadius(18)
         .padding(.horizontal, 16)
+    }
+}
+
+// MARK: - Edit profile
+
+private struct EditProfileView: View {
+    @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @Binding var pickerTarget: ProfileImageTarget?
+
+    @State private var usernameDraft = ""
+    @State private var savedMessage: String?
+
+    var body: some View {
+        Form {
+            Section("اليوزرنيم") {
+                TextField("اكتب اسمك أو يوزرنيمك", text: $usernameDraft)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                Button("حفظ اليوزرنيم") { saveUsername() }
+                if let savedMessage {
+                    Text(savedMessage)
+                        .font(.footnote)
+                        .foregroundColor(.green)
+                }
+            }
+            Section("الصور") {
+                Button {
+                    pickerTarget = .avatar
+                } label: {
+                    Label("تغيير صورة الملف الشخصي", systemImage: "person.crop.circle.fill")
+                }
+                Button {
+                    pickerTarget = .banner
+                } label: {
+                    Label("تغيير الخلفية الكبيرة", systemImage: "photo.on.rectangle.angled")
+                }
+                Text("تقدر تختار من بوسترات وخلفيات وشخصيات أعمالك، أو من مكتبة صورك.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Section("حساب Apple") {
+                AppleSignInSection()
+            }
+        }
+        .navigationTitle("تعديل الملف الشخصي")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("تم") { dismiss() }
+            }
+        }
+        .onAppear { usernameDraft = store.profileUsername }
+        .sheet(item: $pickerTarget) { target in
+            NavigationStack {
+                ProfileImagePickerView(target: target)
+                    .environmentObject(store)
+            }
+        }
+    }
+
+    private func saveUsername() {
+        let trimmed = usernameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        store.profileUsername = trimmed
+        usernameDraft = trimmed
+        savedMessage = trimmed.isEmpty
+            ? "مسحنا اليوزرنيم، بيظهر اسم Apple أو «ضيف»."
+            : "انحفظ اليوزرنيم «\(trimmed)»."
     }
 }
 

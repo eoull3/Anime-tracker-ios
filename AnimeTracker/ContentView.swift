@@ -3,9 +3,10 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.scenePhase) private var scenePhase
-    /// 0 الرئيسية، 1 قائمتي، 2 الجدول، 3 إحصائيات، 4 الإعدادات.
-    /// «اكتشف» لم يعد تبويبًا: يُفتح من «قائمتي»، و«الأصدقاء»
-    /// يُفتح من داخل «الإعدادات».
+    /// 0 الرئيسية، 1 قائمتي، 2 الجدول، 3 الأخبار، 4 الملف الشخصي.
+    /// خمسة تبويبات فقط حتى لا يطوي iOS الزائد في قائمة More
+    /// سادة (3.2): الإحصائيات والقوائم والأصدقاء والإعدادات
+    /// روابط مصممة داخل الملف الشخصي، و«اكتشف» من «قائمتي».
     @State private var selectedTab = 0
 
     private var colorScheme: ColorScheme? {
@@ -37,25 +38,19 @@ struct ContentView: View {
                 }
                 .tag(2)
 
-            NavigationStack {
-                StatsView()
-            }
-            .tabItem {
-                Label("إحصائيات", systemImage: "chart.bar.fill")
-            }
-            .tag(3)
-
-            SettingsView()
-                .tabItem {
-                    Label("الإعدادات", systemImage: "gearshape.fill")
-                }
-                .tag(4)
-
             NewsView()
                 .tabItem {
                     Label("الأخبار", systemImage: "newspaper.fill")
                 }
-                .tag(5)
+                .tag(3)
+
+            NavigationStack {
+                ProfileView()
+            }
+            .tabItem {
+                Label("الملف الشخصي", systemImage: "person.crop.circle.fill")
+            }
+            .tag(4)
         }
         .tint(Color(hex: store.accentColorHex) ?? Color.accentColor)
         .preferredColorScheme(colorScheme)
