@@ -135,9 +135,11 @@ AnimeTracker/
   Store.swift                  مخزن القائمة المحلية والحالة
   TMDBService.swift            عميل TMDB API
   StremioService.swift         عميل Stremio والمزامنة
-  ContentView.swift            الواجهة الرئيسية
+  ContentView.swift            التبويبات: الرئيسية/قائمتي/الجدول/إحصائيات/الإعدادات
+  HomeView.swift               الرئيسية: مزامنة، تتبع مؤخرًا، حلقة قادمة، نسيت أنمي
+  ScheduleView.swift           جدول حلقات الأسبوع لقائمتك
   MyListView.swift             قائمتي
-  DiscoverView.swift           اكتشاف (TMDB)
+  DiscoverView.swift           بحث/إضافة من داخل قائمتي (TMDB)
   EntryDetailView.swift        تفاصيل العمل
   ExternalSyncService.swift    مزامنة AniList وMyAnimeList
   OAuthService.swift           تسجيل دخول OAuth داخل التطبيق (MAL + AniList)
@@ -149,11 +151,12 @@ AnimeTracker/
   MetadataCache.swift          كاش Cinemeta/TMDB (ذاكرة + قرص)
   BackgroundRefreshService.swift  تحديث بالخلفية BGAppRefreshTask
 Tests/AnimeTrackerTests/       اختبارات منطق (XCTest، غير مربوطة بهدف بعد)
+AnimeTrackerWidget/            ويدجت الحلقة القادمة (ملفات جاهزة، غير مربوطة بالبناء بعد — انظر README-WIDGET.md)
   Assets.xcassets/             أيقونة التطبيق ولون التمييز
 .github/workflows/build-ipa.yml  بناء IPA غير موقّع عبر GitHub Actions
 ```
 
-- Bundle Identifier: `com.ghazoul.animetracker` — اسم العرض: Anitr (الإصدار 2.3، بناء 7).
+- Bundle Identifier: `com.ghazoul.animetracker` — اسم العرض: Anitr (الإصدار 2.4، بناء 8).
 - لا تبعيات خارجية، ولا مفاتيح أو أسرار داخل المستودع.
 
 ## الاختبارات

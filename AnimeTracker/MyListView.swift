@@ -7,10 +7,10 @@ extension WatchStatus {
     var shortLabel: String {
         switch self {
         case .watching: return "أشاهده"
-        case .completed: return "أكملته"
-        case .plan: return "أخطط"
+        case .completed: return "مكتمل"
+        case .plan: return "مخطط"
         case .paused: return "متوقف"
-        case .dropped: return "تركته"
+        case .dropped: return "متروك"
         }
     }
 
@@ -31,6 +31,8 @@ private enum ListFilter: Equatable {
     case all
     case favorites
     case status(WatchStatus)
+    /// Hidden-from-tracking entries; they appear only here.
+    case hidden
 }
 
 private enum ListSort: String, CaseIterable, Identifiable {
@@ -45,29 +47,36 @@ private enum ListSort: String, CaseIterable, Identifiable {
 
 struct MyListView: View {
     @EnvironmentObject private var store: Store
+    /// Optional: jump to Settings (passed through to Discover).
+    var onOpenSettings: (() -> Void)? = nil
     @State private var searchText = ""
     @State private var filter: ListFilter = .all
     @State private var sort: ListSort = .recent
+    @State private var showingDiscover = false
 
     private var isDefaultView: Bool {
         filter == .all && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Anime currently being watched, most recently watched first.
+    /// Hidden entries are excluded everywhere except their filter.
     private var continueWatching: [AnimeEntry] {
-        sorted(store.entries.filter { $0.status == .watching })
+        sorted(store.visibleEntries.filter { $0.status == .watching })
     }
 
     private var filteredEntries: [AnimeEntry] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = store.entries.filter { entry in
+            let isHidden = entry.hiddenFromTracking == true
             switch filter {
+            case .hidden:
+                if !isHidden { return false }
             case .all:
-                break
+                if isHidden { return false }
             case .favorites:
-                if !entry.favorite { return false }
+                if isHidden || !entry.favorite { return false }
             case .status(let status):
-                if entry.status != status { return false }
+                if isHidden || entry.status != status { return false }
             }
             if !query.isEmpty {
                 let matchesTitle = entry.title.localizedCaseInsensitiveContains(query)
@@ -76,11 +85,8 @@ struct MyListView: View {
             }
             return true
         }
-        // In the default view the watching anime already appear in
-        // "أكمل المشاهدة", so don't repeat them below.
-        if isDefaultView {
-            return sorted(base.filter { $0.status != .watching })
-        }
+        // «قائمتي» is the full list: the default view shows every
+        // visible entry below the «أكمل المشاهدة» cards.
         return sorted(base)
     }
 
@@ -107,15 +113,18 @@ struct MyListView: View {
 
     private func count(for filter: ListFilter) -> Int {
         switch filter {
-        case .all: return store.entries.count
-        case .favorites: return store.entries.filter { $0.favorite }.count
-        case .status(let status): return store.entries.filter { $0.status == status }.count
+        case .all: return store.visibleEntries.count
+        case .favorites: return store.visibleEntries.filter { $0.favorite }.count
+        case .status(let status):
+            return store.visibleEntries.filter { $0.status == status }.count
+        case .hidden:
+            return store.entries.filter { $0.hiddenFromTracking == true }.count
         }
     }
 
     private var summaryText: String {
         let watching = count(for: .status(.watching))
-        let total = store.entries.count
+        let total = store.visibleEntries.count
         if watching > 0 {
             return "عندك \(watching) أنمي تشاهده الآن، من أصل \(total) في قائمتك."
         }
@@ -131,9 +140,19 @@ struct MyListView: View {
                     listContent
                 }
             }
-            .navigationTitle("Anitr")
+            .navigationTitle("قائمتي")
             .searchable(text: $searchText, prompt: "ابحث في قائمتك")
+            .sheet(isPresented: $showingDiscover) {
+                DiscoverView(onOpenSettings: onOpenSettings)
+            }
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showingDiscover = true
+                    } label: {
+                        Label("بحث وإضافة أنمي", systemImage: "plus.magnifyingglass")
+                    }
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Picker("الترتيب", selection: $sort) {
@@ -167,13 +186,26 @@ struct MyListView: View {
             }
 
             VStack(alignment: .leading, spacing: 14) {
-                emptyStep(number: "1", text: "روح تبويب «اكتشف» تحت، واختر أنمي يعجبك وأضفه لقائمتك.")
+                emptyStep(number: "1", text: "ابحث عن أنمي يعجبك وأضفه لقائمتك من زر «بحث وإضافة» فوق.")
                 emptyStep(number: "2", text: "أو اربط حساب Stremio من «الإعدادات»، وبتنزل مشاهداتك هنا تلقائيًا.")
             }
             .padding(18)
             .background(Color.secondary.opacity(0.12))
             .cornerRadius(16)
             .padding(.horizontal, 24)
+
+            Button {
+                showingDiscover = true
+            } label: {
+                Label("بحث وإضافة أنمي", systemImage: "plus.magnifyingglass")
+                    .font(.headline)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(Color.purple)
+                    .foregroundColor(.white)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
 
             if store.stremioSyncing {
                 HStack(spacing: 8) {
@@ -213,8 +245,6 @@ struct MyListView: View {
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    syncStatusCard
-
                     if let recovery = store.dataRecoveryMessage {
                         Label(recovery, systemImage: "externaldrive.badge.checkmark")
                             .font(.footnote)
@@ -228,19 +258,6 @@ struct MyListView: View {
             }
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
-
-            if isDefaultView && !store.staleEntries.isEmpty {
-                Section {
-                    ForEach(store.staleEntries) { entry in
-                        StaleCard(entry: entry)
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                    }
-                } header: {
-                    sectionHeader("توقفت عنها من فترة")
-                }
-            }
 
             if isDefaultView && !continueWatching.isEmpty {
                 Section {
@@ -260,8 +277,8 @@ struct MyListView: View {
 
             Section {
                 if filteredEntries.isEmpty {
-                    Text(isDefaultView
-                         ? "ما عندك أنميات ثانية في القائمة. كل اللي تشاهده فوق 👆"
+                    Text(filter == .hidden
+                         ? "ما عندك أنميات مخفية من التتبع."
                          : "لا توجد نتائج مطابقة. جرّب فلترًا أو بحثًا ثانيًا.")
                         .font(.subheadline)
                         .foregroundColor(.secondary)
@@ -292,7 +309,7 @@ struct MyListView: View {
                 }
             } header: {
                 if !filteredEntries.isEmpty {
-                    sectionHeader(isDefaultView ? "بقية قائمتك" : "النتائج")
+                    sectionHeader(isDefaultView ? "كل قائمتك" : "النتائج")
                 }
             }
         }
@@ -301,73 +318,6 @@ struct MyListView: View {
             await store.syncStremio()
         }
     }
-
-    /// Tracker-first header: when Stremio last synced (foreground
-    /// or background) and a clear manual sync button.
-    private var syncStatusCard: some View {
-        HStack(spacing: 12) {
-            Image(systemName: store.stremioConnected ? "arrow.triangle.2.circlepath.circle.fill" : "link.badge.plus")
-                .font(.title3)
-                .foregroundColor(.purple)
-
-            VStack(alignment: .leading, spacing: 2) {
-                if store.stremioSyncing {
-                    Text("جارٍ المزامنة مع Stremio…")
-                        .font(.subheadline.weight(.semibold))
-                } else if store.stremioConnected {
-                    Text("التتبع التلقائي مفعّل")
-                        .font(.subheadline.weight(.semibold))
-                    Text(lastSyncText)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                } else {
-                    Text("اربط Stremio عشان تنحسب مشاهداتك لحالها")
-                        .font(.subheadline.weight(.semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("من تبويب الإعدادات، بدون كلمة مرور.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-            }
-
-            Spacer()
-
-            if store.stremioConnected {
-                Button {
-                    Task { await store.syncStremio() }
-                } label: {
-                    if store.stremioSyncing {
-                        ProgressView()
-                    } else {
-                        Text("زامن الآن")
-                            .font(.footnote.bold())
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.purple)
-                .disabled(store.stremioSyncing)
-            }
-        }
-        .padding(14)
-        .background(Color.purple.opacity(0.10))
-        .cornerRadius(16)
-    }
-
-    private var lastSyncText: String {
-        let dates = [store.lastSyncDate, store.lastBackgroundRefreshDate].compactMap { $0 }
-        guard let latest = dates.max() else {
-            return "لسى ما صارت أول مزامنة."
-        }
-        return "آخر مزامنة: \(Self.syncDateFormatter.string(from: latest))"
-    }
-
-    private static let syncDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "ar_SA")
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter
-    }()
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
@@ -383,10 +333,11 @@ struct MyListView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 chip(title: "الكل", count: count(for: .all), value: .all)
-                ForEach(WatchStatus.allCases) { status in
+                ForEach([WatchStatus.watching, .completed, .paused, .plan, .dropped]) { status in
                     chip(title: status.shortLabel, count: count(for: .status(status)), value: .status(status))
                 }
-                chip(title: "المفضلة", count: count(for: .favorites), value: .favorites)
+                chip(title: "مفضلة", count: count(for: .favorites), value: .favorites)
+                chip(title: "مخفي", count: count(for: .hidden), value: .hidden)
             }
             .padding(.vertical, 2)
         }
@@ -557,67 +508,6 @@ extension ContinueCard {
     }
 }
 
-// MARK: - Stale card
-
-private struct StaleCard: View {
-    @EnvironmentObject private var store: Store
-    let entry: AnimeEntry
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                PosterView(entry: entry, width: 44, height: 64)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(entry.title)
-                        .font(.headline)
-                        .lineLimit(2)
-                    Text(staleText)
-                        .font(.caption)
-                        .foregroundColor(.orange)
-                }
-                Spacer()
-            }
-            HStack(spacing: 10) {
-                Button {
-                    store.moveToPaused(entry)
-                } label: {
-                    Label("انقلها لمتوقف", systemImage: "pause.circle.fill")
-                        .font(.footnote.bold())
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(Color.orange.opacity(0.85))
-                        .foregroundColor(.white)
-                        .cornerRadius(10)
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    store.snoozeStaleReminder(entry)
-                } label: {
-                    Label("لسى أتابعها", systemImage: "play.circle.fill")
-                        .font(.footnote.bold())
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(Color.purple)
-                        .foregroundColor(.white)
-                        .cornerRadius(10)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(14)
-        .background(Color.orange.opacity(0.10))
-        .cornerRadius(18)
-    }
-
-    private var staleText: String {
-        if let days = entry.daysSinceLastWatched {
-            return "ما شاهدته من \(days) يوم، والحلقة الجاية \(entry.nextEpisodeToWatch ?? 0)."
-        }
-        return "توقفت عن متابعته من فترة."
-    }
-}
-
 // MARK: - Regular row
 
 private struct EntryRow: View {
@@ -641,6 +531,16 @@ private struct EntryRow: View {
                         .padding(.vertical, 3)
                         .background(entry.status.color.opacity(0.16))
                         .clipShape(Capsule())
+
+                    if entry.hiddenFromTracking == true {
+                        Label("مخفي", systemImage: "eye.slash.fill")
+                            .font(.caption.bold())
+                            .foregroundColor(.gray)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.gray.opacity(0.16))
+                            .clipShape(Capsule())
+                    }
 
                     if entry.totalEpisodes > 0 {
                         Text("\(entry.watchedEpisodes) / \(entry.totalEpisodes)")

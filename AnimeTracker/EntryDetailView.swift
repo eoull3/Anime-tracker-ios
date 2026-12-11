@@ -100,6 +100,11 @@ struct EntryDetailView: View {
                     Label(entry.status.label, systemImage: entry.status.systemImage)
                         .font(.caption)
                         .foregroundColor(.purple)
+                    if entry.hiddenFromTracking == true {
+                        Label("مخفي من التتبع", systemImage: "eye.slash.fill")
+                            .font(.caption.bold())
+                            .foregroundColor(.gray)
+                    }
                     if entry.totalEpisodes > 0 {
                         ProgressView(value: entry.progressFraction)
                             .tint(.purple)
@@ -167,6 +172,19 @@ struct EntryDetailView: View {
                     .foregroundColor(entry.favorite ? .pink : .primary)
             }
             .tint(.pink)
+
+            Button {
+                store.setHidden(entry, hidden: entry.hiddenFromTracking != true)
+            } label: {
+                if entry.hiddenFromTracking == true {
+                    Label("إلغاء الإخفاء من التتبع", systemImage: "eye.fill")
+                } else {
+                    Label("إخفاء من التتبع", systemImage: "eye.slash.fill")
+                }
+            }
+            Text("المخفي ما يظهر في الرئيسية والجدول وقائمتك (إلا في فلتر «مخفي»)، وما توصلك تنبيهات عنه. تقدمك وتقييمك وملاحظاتك تبقى محفوظة.")
+                .font(.caption)
+                .foregroundColor(.secondary)
         } header: {
             Text("التتبّع")
         }
@@ -414,14 +432,67 @@ struct EntryDetailView: View {
 
     private var matchSection: some View {
         Section {
+            matchStatusRow(
+                service: "AniList",
+                id: entry.anilistId,
+                mappingIds: (entry.externalSeasonMappings ?? []).map { $0.anilistId }
+            )
+            matchStatusRow(
+                service: "MyAnimeList",
+                id: entry.malId,
+                mappingIds: (entry.externalSeasonMappings ?? []).map { $0.malId }
+            )
             Button {
                 showingMatchCorrection = true
             } label: {
                 Label("تصحيح المطابقة", systemImage: "wand.and.stars")
             }
+        } header: {
+            Text("حالة المطابقة")
         } footer: {
-            Text("إذا كان هذا العمل مربوطًا بأنمي غلط، ابحث واختر العمل الصحيح. تقدمك وتقييمك وملاحظاتك وسجلّك تبقى كما هي.")
+            Text("إذا كان هذا العمل مربوطًا بأنمي غلط، أو المطابقة غامضة/ناقصة، صحّح المطابقة واختر العمل الصحيح. تقدمك وتقييمك وملاحظاتك وسجلّك تبقى كما هي، وبتنعاد مطابقة AniList/MyAnimeList مع أول مزامنة.")
         }
+    }
+
+    /// «مرتبط برقم X» when the entry (and every season segment) has
+    /// an id, «غامض» when only some seasons are mapped, otherwise
+    /// «غير مرتبط».
+    private func matchStatusRow(service: String, id: Int?, mappingIds: [Int?]) -> some View {
+        let mappedCount = mappingIds.compactMap { $0 }.count
+        let text: String
+        let color: Color
+        let icon: String
+        if let id, mappingIds.isEmpty || mappedCount == mappingIds.count {
+            text = "مرتبط برقم \(id)"
+            color = .green
+            icon = "checkmark.circle.fill"
+        } else if let id {
+            text = "غامض: مرتبط برقم \(id)، لكن \(mappingIds.count - mappedCount) من \(mappingIds.count) موسم بدون مطابقة"
+            color = .orange
+            icon = "exclamationmark.triangle.fill"
+        } else if mappedCount > 0 {
+            text = "غامض: \(mappedCount) من \(mappingIds.count) موسم مرتبط فقط"
+            color = .orange
+            icon = "exclamationmark.triangle.fill"
+        } else {
+            text = "غير مرتبط"
+            color = .gray
+            icon = "circle.dashed"
+        }
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .foregroundColor(color)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(service)
+                    .font(.subheadline.weight(.semibold))
+                Text(text)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 2)
     }
 
     private var posterPlaceholder: some View {

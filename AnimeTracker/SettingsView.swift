@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @EnvironmentObject private var store: Store
@@ -15,21 +16,30 @@ struct SettingsView: View {
 
     @State private var anilistTokenInput = ""
     @State private var malTokenInput = ""
-    @State private var showAniListManualToken = false
-    @State private var showMALManualToken = false
+
+    @State private var advancedExpanded = false
+
+    @State private var excludeNotesFromBackup = true
+    @State private var backupURL: URL?
+    @State private var backupMessage: String?
+    @State private var showingRestoreImporter = false
+    @State private var pendingRestoreData: Data?
+    @State private var showingRestoreConfirmation = false
 
     private let stremioService = StremioService()
 
     var body: some View {
         NavigationStack {
             Form {
-                quickSetupSection
-                tmdbSection
+                connectionStatusSection
                 stremioSection
-                malSection
                 anilistSection
-                notificationsSection
+                malSection
+                trackingOptionsSection
                 appearanceSection
+                backupSection
+                friendsSection
+                advancedSection
                 unmatchedSection
                 backgroundSection
                 signingSection
@@ -38,60 +48,39 @@ struct SettingsView: View {
             .navigationTitle("الإعدادات")
             .onAppear {
                 tmdbKeyInput = store.tmdbApiKey
+                makeBackupFile()
+            }
+            .onChange(of: excludeNotesFromBackup) { _ in
+                makeBackupFile()
+            }
+            .onChange(of: store.entries) { _ in
+                makeBackupFile()
+            }
+            .fileImporter(
+                isPresented: $showingRestoreImporter,
+                allowedContentTypes: [.json]
+            ) { result in
+                handleRestorePick(result)
+            }
+            .confirmationDialog(
+                "استرجاع النسخة الاحتياطية؟",
+                isPresented: $showingRestoreConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("استرجاع واستبدال الحالي", role: .destructive) {
+                    performRestore()
+                }
+                Button("إلغاء", role: .cancel) {
+                    pendingRestoreData = nil
+                }
+            } message: {
+                Text("إذا كانت نسخة Anitr كاملة، بيُستبدل محتوى قائمتك وسجل مشاهدتك الحالي بمحتواها (والحالي ينحفظ في نسخ داخلية). وإذا كانت قائمة مشتركة، بتندمج مع قائمتك بدون حذف.")
             }
             .onDisappear {
                 pollTask?.cancel()
                 pollTask = nil
                 isConnecting = false
             }
-        }
-    }
-
-    // MARK: - TMDB
-
-    private var tmdbSection: some View {
-        Section {
-            SecureField("مفتاح TMDB أو Read Access Token", text: $tmdbKeyInput)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled(true)
-                .environment(\.layoutDirection, .leftToRight)
-
-            HStack {
-                Button {
-                    store.saveTMDBKey(tmdbKeyInput)
-                    tmdbKeyInput = store.tmdbApiKey
-                    tmdbMessage = store.hasTMDBKey ? "حُفظ المفتاح على جهازك." : "أدخل المفتاح أولًا."
-                } label: {
-                    Label("حفظ المفتاح", systemImage: "checkmark.circle.fill")
-                }
-                .disabled(tmdbKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                Spacer()
-
-                if store.hasTMDBKey {
-                    Button(role: .destructive) {
-                        store.clearTMDBKey()
-                        tmdbKeyInput = ""
-                        tmdbMessage = "حُذف المفتاح من الجهاز."
-                    } label: {
-                        Label("مسح", systemImage: "trash")
-                    }
-                }
-            }
-
-            if let tmdbMessage {
-                Text(tmdbMessage)
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-            }
-
-            Link(destination: URL(string: "https://www.themoviedb.org/settings/api")!) {
-                Label("احصل على مفتاح API من TMDB", systemImage: "arrow.up.left.square")
-            }
-        } header: {
-            Text("TMDB")
-        } footer: {
-            Text("يقبل التطبيق نوعين: مفتاح API v3 القصير (يُرسل كـ api_key)، أو Read Access Token الطويل v4 (يُرسل كـ Authorization Bearer). الصق أي واحد منهما. يُحفظ في Keychain ولا يغادر الجهاز إلا إلى TMDB.")
         }
     }
 
@@ -332,11 +321,11 @@ struct SettingsView: View {
                         Label("إنشاء تطبيق AniList", systemImage: "arrow.up.left.square")
                     }
 
-                    TextField("Client ID الخاص بـ AniList", text: $store.anilistClientId)
-                        .keyboardType(.numberPad)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled(true)
-                        .environment(\.layoutDirection, .leftToRight)
+                    Text(store.anilistClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                         ? "الصق Client ID في قسم «متقدم» تحت، ثم ارجع واضغط تسجيل الدخول."
+                         : "Client ID محفوظ (في قسم «متقدم» تحت). اضغط تسجيل الدخول.")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
                 }
 
                 Button {
@@ -360,24 +349,6 @@ struct SettingsView: View {
                 .tint(.purple)
                 .disabled(store.anilistLoggingIn
                     || store.effectiveAniListClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                DisclosureGroup("خيارات متقدمة: عندي توكن جاهز", isExpanded: $showAniListManualToken) {
-                    SecureField("Access Token الخاص بـ AniList", text: $anilistTokenInput)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled(true)
-                        .environment(\.layoutDirection, .leftToRight)
-                    Button {
-                        store.saveAniListToken(anilistTokenInput)
-                        anilistTokenInput = ""
-                        store.anilistMessage = store.anilistConnected
-                            ? "حُفظ التوكن على جهازك. اضغط مزامنة لرفع قائمتك."
-                            : "أدخل التوكن أولًا."
-                    } label: {
-                        Label("حفظ التوكن وربط AniList", systemImage: "link")
-                    }
-                    .disabled(anilistTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                .font(.footnote)
             }
 
             if let message = store.anilistMessage {
@@ -441,10 +412,11 @@ struct SettingsView: View {
                         Label("إنشاء تطبيق MyAnimeList", systemImage: "arrow.up.left.square")
                     }
 
-                    TextField("Client ID الخاص بـ MyAnimeList", text: $store.malClientId)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled(true)
-                        .environment(\.layoutDirection, .leftToRight)
+                    Text(store.malClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                         ? "الصق Client ID في قسم «متقدم» تحت، ثم ارجع واضغط تسجيل الدخول."
+                         : "Client ID محفوظ (في قسم «متقدم» تحت). اضغط تسجيل الدخول.")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
                 }
 
                 Button {
@@ -468,24 +440,6 @@ struct SettingsView: View {
                 .tint(.purple)
                 .disabled(store.malLoggingIn
                     || store.effectiveMALClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                DisclosureGroup("خيارات متقدمة: عندي توكن جاهز", isExpanded: $showMALManualToken) {
-                    SecureField("Access Token الخاص بـ MyAnimeList", text: $malTokenInput)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled(true)
-                        .environment(\.layoutDirection, .leftToRight)
-                    Button {
-                        store.saveMALToken(malTokenInput)
-                        malTokenInput = ""
-                        store.malMessage = store.malConnected
-                            ? "حُفظ التوكن على جهازك. اضغط مزامنة لرفع قائمتك."
-                            : "أدخل التوكن أولًا."
-                    } label: {
-                        Label("حفظ التوكن وربط MyAnimeList", systemImage: "link")
-                    }
-                    .disabled(malTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                .font(.footnote)
             }
 
             if let message = store.malMessage {
@@ -500,16 +454,90 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Notifications
+    // MARK: - Connection status (top)
 
-    private var notificationsSection: some View {
+    private var connectionStatusSection: some View {
         Section {
+            connectionRow(name: "Stremio", systemImage: "play.tv.fill",
+                          connected: store.stremioConnected)
+            connectionRow(name: "AniList", systemImage: "list.bullet.rectangle.fill",
+                          connected: store.anilistConnected)
+            connectionRow(name: "MyAnimeList", systemImage: "list.bullet.rectangle.portrait.fill",
+                          connected: store.malConnected)
+            connectionRow(name: "TMDB", systemImage: "film.fill",
+                          connected: store.hasTMDBKey)
+            connectionRow(name: "التنبيهات", systemImage: "bell.fill",
+                          connected: store.notificationsAuthorized)
+        } header: {
+            Text("حالة الربط")
+        } footer: {
+            Text("الأخضر يعني متصل وجاهز، والرمادي يعني لسى ما ربطته. أهم ربط هو Stremio، والباقي اختياري.")
+        }
+    }
+
+    private func connectionRow(name: String, systemImage: String, connected: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: systemImage)
+                .foregroundColor(connected ? .green : .gray)
+                .frame(width: 28)
+            Text(name)
+                .font(.subheadline.weight(.semibold))
+            Spacer()
+            Circle()
+                .fill(connected ? Color.green : Color.gray)
+                .frame(width: 10, height: 10)
+            Text(connected ? "متصل" : "غير متصل")
+                .font(.footnote.bold())
+                .foregroundColor(connected ? .green : .gray)
+        }
+        .padding(.vertical, 2)
+    }
+
+    // MARK: - Tracking & notification options
+
+    private var trackingOptionsSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("عتبة احتساب الحلقة مشاهدة")
+                    Spacer()
+                    Text("\(store.watchThresholdPercent)%")
+                        .font(.headline)
+                        .foregroundColor(.purple)
+                        .environment(\.layoutDirection, .leftToRight)
+                }
+                Slider(value: watchThresholdBinding, in: 50...100, step: 5)
+                    .tint(.purple)
+                Stepper(
+                    "العتبة: \(store.watchThresholdPercent)%",
+                    value: $store.watchThresholdPercent,
+                    in: 50...100,
+                    step: 5
+                )
+                Text("إذا وصلت مشاهدتك للحلقة في Stremio لهالنسبة أو أكثر، تنحسب مشاهدة في قائمتك.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .padding(.vertical, 4)
+
             Picker("تذكير «نسيت أنمي؟» بعد", selection: $store.staleReminderDays) {
                 Text("إيقاف").tag(0)
                 Text("٧ أيام").tag(7)
                 Text("١٤ يومًا").tag(14)
                 Text("٣٠ يومًا").tag(30)
             }
+
+            Picker("ساعة التنبيهات", selection: $store.notificationHour) {
+                ForEach(0..<24, id: \.self) { hour in
+                    Text(Self.hourText(hour)).tag(hour)
+                }
+            }
+
+            Toggle(isOn: $store.trackedEpisodeNotificationsEnabled) {
+                Label("إشعار عند تسجيل حلقة جديدة", systemImage: "bell.badge.fill")
+            }
+            .tint(.purple)
+
             if store.notificationsAuthorized {
                 Label("التنبيهات مفعّلة", systemImage: "bell.fill")
                     .foregroundColor(.green)
@@ -533,72 +561,253 @@ struct SettingsView: View {
                 .tint(.purple)
             }
         } header: {
-            Text("التنبيهات")
+            Text("التتبع والتنبيهات")
         } footer: {
-            Text("بننبّهك مساء يوم نزول حلقة جديدة غالبًا (موعدها من TMDB أو Cinemeta إذا ما عندك مفتاح)، وبنذكّرك «نسيت أنمي؟» بعد المدة اللي تختارها، وبنذكّرك بتجديد توقيع SideStore في اليوم السادس. كلها تنبيهات محلية وتُعاد جدولتها مع كل مزامنة.")
+            Text("بننبّهك في الساعة اللي تختارها يوم نزول حلقة جديدة غالبًا (موعدها من TMDB أو Cinemeta إذا ما عندك مفتاح)، وبنذكّرك «نسيت أنمي؟» بعد المدة اللي تختارها، وبنذكّرك بتجديد توقيع SideStore في اليوم السادس. كلها تنبيهات محلية وتُعاد جدولتها مع كل مزامنة.")
         }
     }
 
-    // MARK: - Quick setup
+    private var watchThresholdBinding: Binding<Double> {
+        Binding(
+            get: { Double(store.watchThresholdPercent) },
+            set: { store.watchThresholdPercent = min(100, max(50, Int($0.rounded()))) }
+        )
+    }
 
-    private var quickSetupSection: some View {
+    private static func hourText(_ hour: Int) -> String {
+        String(format: "%02d:00", hour)
+    }
+
+    // MARK: - Backup
+
+    private var backupSection: some View {
         Section {
-            quickStep(
-                number: "1",
-                title: "اربط Stremio",
-                detail: "هذا قلب التتبع التلقائي: مشاهداتك تنحسب لحالها.",
-                done: store.stremioConnected
-            )
-            quickStep(
-                number: "2",
-                title: "أضف مفتاح TMDB",
-                detail: "لاكتشاف الأنمي ومواعيد الحلقات الجاية.",
-                done: store.hasTMDBKey
-            )
-            quickStep(
-                number: "3",
-                title: "فعّل التنبيهات",
-                detail: "حلقة جديدة، «نسيت أنمي؟»، وتذكير تجديد التوقيع.",
-                done: store.notificationsAuthorized
-            )
-            quickStep(
-                number: "4",
-                title: "اربط MyAnimeList أو AniList (اختياري)",
-                detail: "لرفع تقدمك لحسابك هناك. يكفي واحد منهما.",
-                done: store.malConnected || store.anilistConnected
-            )
+            Toggle(isOn: $excludeNotesFromBackup) {
+                Label("بدون ملاحظات", systemImage: "note.text.badge.minus")
+            }
+            .tint(.purple)
 
-            Link(destination: URL(string: "https://myanimelist.net/apiconfig")!) {
-                Label("إنشاء تطبيق MyAnimeList", systemImage: "arrow.up.left.square")
+            if let backupURL {
+                ShareLink(item: backupURL) {
+                    Label("تصدير نسخة احتياطية", systemImage: "square.and.arrow.up")
+                }
+            } else {
+                Button {
+                    makeBackupFile()
+                } label: {
+                    Label("تجهيز نسخة احتياطية", systemImage: "doc.badge.plus")
+                }
             }
-            Link(destination: URL(string: "https://anilist.co/settings/developer")!) {
-                Label("إنشاء تطبيق AniList", systemImage: "arrow.up.left.square")
-            }
-            Link(destination: URL(string: "https://www.themoviedb.org/settings/api")!) {
-                Label("مفتاح TMDB API", systemImage: "arrow.up.left.square")
-            }
-        } header: {
-            Text("الإعداد السريع")
-        } footer: {
-            Text("أربع خطوات وخلاص. حقول Client ID وأزرار تسجيل الدخول موجودة في أقسام MyAnimeList وAniList تحت، ولصق التوكن اليدوي مخفي داخل «خيارات متقدمة» لأنه ما تحتاجه عادة.")
-        }
-    }
 
-    private func quickStep(number: String, title: String, detail: String, done: Bool) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                .foregroundColor(done ? .green : .secondary)
-                .font(.title3)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(number). \(title)")
-                    .font(.subheadline.weight(.semibold))
-                Text(detail)
+            Button {
+                showingRestoreImporter = true
+            } label: {
+                Label("استيراد / استرجاع نسخة احتياطية", systemImage: "square.and.arrow.down")
+            }
+
+            if let backupMessage {
+                Text(backupMessage)
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        } header: {
+            Text("النسخ الاحتياطي")
+        } footer: {
+            Text("النسخة تشمل قائمتك (حتى المخفية) وتقدمك وتقييمك وسجل مشاهدتك. «بدون ملاحظات» يستبعد ملاحظاتك الخاصة من الملف المُصدَّر. استرجاع نسخة كاملة يستبدل بياناتك الحالية، فصدّر نسخة من الحالي أولًا إذا كنت مترددًا.")
         }
-        .padding(.vertical, 2)
+    }
+
+    /// Writes the current backup JSON to a temp file for ShareLink.
+    private func makeBackupFile() {
+        guard let data = store.backupData(includeNotes: !excludeNotesFromBackup) else {
+            backupURL = nil
+            return
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Anitr-backup.json")
+        do {
+            try data.write(to: url, options: [.atomic])
+            backupURL = url
+        } catch {
+            backupURL = nil
+        }
+    }
+
+    private func handleRestorePick(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+            }
+            guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+                backupMessage = "تعذّرت قراءة الملف المختار."
+                return
+            }
+            pendingRestoreData = data
+            showingRestoreConfirmation = true
+        case .failure:
+            backupMessage = "أُلغي اختيار الملف."
+        }
+    }
+
+    private func performRestore() {
+        guard let data = pendingRestoreData else { return }
+        pendingRestoreData = nil
+        backupMessage = store.restoreBackup(from: data)
+            ?? "تم استرجاع النسخة الاحتياطية بنجاح."
+        makeBackupFile()
+    }
+
+    // MARK: - Friends
+
+    private var friendsSection: some View {
+        Section {
+            NavigationLink {
+                FriendsView()
+            } label: {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("الأصدقاء وتصدير القائمة")
+                            .font(.subheadline.weight(.semibold))
+                        Text("صدّر قائمتك لصديقك، أو استورد قائمته وقارنها مع قائمتك")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "person.2.fill")
+                        .foregroundColor(.purple)
+                }
+                .padding(.vertical, 4)
+            }
+        } header: {
+            Text("المزيد")
+        }
+    }
+
+    // MARK: - Advanced (keys, client ids, tokens)
+
+    private var advancedSection: some View {
+        Section {
+            DisclosureGroup(isExpanded: $advancedExpanded) {
+                advancedTMDBContent
+                advancedAniListContent
+                advancedMALContent
+            } label: {
+                Label("متقدم: المفاتيح والتوكنات", systemImage: "key.fill")
+                    .font(.subheadline.weight(.semibold))
+            }
+        } footer: {
+            Text("ما تحتاج هالقسم عادة: مفتاح TMDB وClient IDs وتوكنات AniList/MyAnimeList اليدوية محفوظة هنا بعيدًا عن الطريق. كلها تُحفظ على جهازك فقط (المفاتيح والتوكنات في Keychain).")
+        }
+    }
+
+    @ViewBuilder
+    private var advancedTMDBContent: some View {
+        Text("TMDB")
+            .font(.headline)
+            .padding(.top, 8)
+        SecureField("مفتاح TMDB أو Read Access Token", text: $tmdbKeyInput)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled(true)
+            .environment(\.layoutDirection, .leftToRight)
+        HStack {
+            Button {
+                store.saveTMDBKey(tmdbKeyInput)
+                tmdbKeyInput = store.tmdbApiKey
+                tmdbMessage = store.hasTMDBKey ? "حُفظ المفتاح على جهازك." : "أدخل المفتاح أولًا."
+            } label: {
+                Label("حفظ المفتاح", systemImage: "checkmark.circle.fill")
+            }
+            .disabled(tmdbKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            Spacer()
+
+            if store.hasTMDBKey {
+                Button(role: .destructive) {
+                    store.clearTMDBKey()
+                    tmdbKeyInput = ""
+                    tmdbMessage = "حُذف المفتاح من الجهاز."
+                } label: {
+                    Label("مسح", systemImage: "trash")
+                }
+            }
+        }
+        if let tmdbMessage {
+            Text(tmdbMessage)
+                .font(.footnote)
+                .foregroundColor(.secondary)
+        }
+        Link(destination: URL(string: "https://www.themoviedb.org/settings/api")!) {
+            Label("احصل على مفتاح API من TMDB", systemImage: "arrow.up.left.square")
+        }
+        Text("يقبل التطبيق نوعين: مفتاح API v3 القصير (يُرسل كـ api_key)، أو Read Access Token الطويل v4 (يُرسل كـ Authorization Bearer). الصق أي واحد منهما.")
+            .font(.caption)
+            .foregroundColor(.secondary)
+    }
+
+    @ViewBuilder
+    private var advancedAniListContent: some View {
+        Text("AniList")
+            .font(.headline)
+            .padding(.top, 8)
+        if store.hasEmbeddedAniListClientId {
+            Text("Client ID مدمج في التطبيق، ما تحتاج تدخله.")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+        } else {
+            TextField("Client ID الخاص بـ AniList", text: $store.anilistClientId)
+                .keyboardType(.numberPad)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+                .environment(\.layoutDirection, .leftToRight)
+        }
+        SecureField("Access Token الخاص بـ AniList (اختياري)", text: $anilistTokenInput)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled(true)
+            .environment(\.layoutDirection, .leftToRight)
+        Button {
+            store.saveAniListToken(anilistTokenInput)
+            anilistTokenInput = ""
+            store.anilistMessage = store.anilistConnected
+                ? "حُفظ التوكن على جهازك. اضغط مزامنة لرفع قائمتك."
+                : "أدخل التوكن أولًا."
+        } label: {
+            Label("حفظ التوكن وربط AniList", systemImage: "link")
+        }
+        .disabled(anilistTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    @ViewBuilder
+    private var advancedMALContent: some View {
+        Text("MyAnimeList")
+            .font(.headline)
+            .padding(.top, 8)
+        if store.hasEmbeddedMALClientId {
+            Text("Client ID مدمج في التطبيق، ما تحتاج تدخله.")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+        } else {
+            TextField("Client ID الخاص بـ MyAnimeList", text: $store.malClientId)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+                .environment(\.layoutDirection, .leftToRight)
+        }
+        SecureField("Access Token الخاص بـ MyAnimeList (اختياري)", text: $malTokenInput)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled(true)
+            .environment(\.layoutDirection, .leftToRight)
+        Button {
+            store.saveMALToken(malTokenInput)
+            malTokenInput = ""
+            store.malMessage = store.malConnected
+                ? "حُفظ التوكن على جهازك. اضغط مزامنة لرفع قائمتك."
+                : "أدخل التوكن أولًا."
+        } label: {
+            Label("حفظ التوكن وربط MyAnimeList", systemImage: "link")
+        }
+        .disabled(malTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     // MARK: - Appearance
@@ -734,7 +943,7 @@ struct SettingsView: View {
             HStack {
                 Text("Anitr")
                 Spacer()
-                Text("الإصدار 2.3")
+                Text("الإصدار 2.4")
                     .foregroundColor(.secondary)
             }
             Text("قائمتك ومفاتيحك محفوظة على جهازك فقط.")

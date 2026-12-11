@@ -256,18 +256,25 @@ struct StremioService {
     /// - The watched bitfield, mapped through the Cinemeta video
     ///   list with the anchor offset (see `bitfieldEpisodeSet`), so
     ///   watching {1,2,5} stays {1,2,5}, not "3 episodes".
-    /// - The current `video_id`, only when it passes the 85% rule
-    ///   (flagged, already in the bitfield, playback >= 85%, or no
-    ///   playback ratio available for compatibility). Only that one
+    /// - The current `video_id`, only when it passes the watch
+    ///   threshold rule (flagged, already in the bitfield, playback
+    ///   >= `threshold`, or no playback ratio available for
+    ///   compatibility). Only that one
     ///   episode is added — jumping to episode 5 does not invent
     ///   episodes 1-4.
+    /// - Parameter threshold: playback fraction (0.5...1.0, default
+    ///   0.85) at which the current episode counts as watched.
+    ///   User-configurable since Anitr 2.4; clamped here so a bad
+    ///   setting can never count a merely-opened episode.
     static func watchedEpisodeSet(
         state: StremioState?,
         totalEpisodes: Int,
         videos: [CinemetaVideo],
         seasons: [SeasonInfo] = [],
-        isMovie: Bool = false
+        isMovie: Bool = false,
+        threshold: Double = 0.85
     ) -> Set<Int> {
+        let threshold = min(1.0, max(0.5, threshold))
         guard let state else { return [] }
         if state.flaggedWatched == true {
             if isMovie { return [1] }
@@ -279,7 +286,9 @@ struct StremioService {
         if let parsed = parseVideoId(state.videoId) {
             switch parsed {
             case .movie:
-                if isMovie, currentEpisodeCounts(state: state, alreadyWatched: result.contains(1)) {
+                if isMovie, currentEpisodeCounts(
+                    state: state, alreadyWatched: result.contains(1), threshold: threshold
+                ) {
                     result.insert(1)
                 }
             case .episode(_, _, let season, let episode):
@@ -288,7 +297,9 @@ struct StremioService {
                     episode: episode,
                     videos: videos,
                     seasons: seasons
-                ), currentEpisodeCounts(state: state, alreadyWatched: result.contains(absolute)) {
+                ), currentEpisodeCounts(
+                    state: state, alreadyWatched: result.contains(absolute), threshold: threshold
+                ) {
                     result.insert(absolute)
                 }
             }
@@ -302,14 +313,26 @@ struct StremioService {
     }
 
     /// Count form kept for callers that only need a number.
-    static func watchedCount(state: StremioState?, totalEpisodes: Int, videos: [CinemetaVideo]) -> Int {
-        watchedEpisodeSet(state: state, totalEpisodes: totalEpisodes, videos: videos).count
+    static func watchedCount(
+        state: StremioState?,
+        totalEpisodes: Int,
+        videos: [CinemetaVideo],
+        threshold: Double = 0.85
+    ) -> Int {
+        watchedEpisodeSet(
+            state: state, totalEpisodes: totalEpisodes, videos: videos, threshold: threshold
+        ).count
     }
 
-    /// The 85% rule for the current episode: opening an episode
-    /// must not count it. Counts when flagged, already bitfield-
-    /// watched, playback reached 85%, or no ratio is available.
-    private static func currentEpisodeCounts(state: StremioState, alreadyWatched: Bool) -> Bool {
+    /// The watch-threshold rule for the current episode: opening
+    /// an episode must not count it. Counts when flagged, already
+    /// bitfield-watched, playback reached `threshold` (default
+    /// 85%), or no ratio is available.
+    private static func currentEpisodeCounts(
+        state: StremioState,
+        alreadyWatched: Bool,
+        threshold: Double = 0.85
+    ) -> Bool {
         if state.flaggedWatched == true || alreadyWatched {
             return true
         }
@@ -318,7 +341,7 @@ struct StremioService {
             return true
         }
         // A present-but-zero offset means merely opened: not watched.
-        return timeOffset / duration >= 0.85
+        return timeOffset / duration >= min(1.0, max(0.5, threshold))
     }
 
     /// Absolute (series-wide) episode number for a season/episode

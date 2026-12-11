@@ -1,8 +1,13 @@
 import SwiftUI
 
+/// Discover/search screen, presented as a sheet from «قائمتي»
+/// (no longer a tab). Owns its navigation stack and close button.
 struct DiscoverView: View {
     @EnvironmentObject private var store: Store
-    @Binding var selectedTab: Int
+    @Environment(\.dismiss) private var dismiss
+    /// Optional: jump to Settings (e.g. to add the TMDB key).
+    /// The caller owns tab selection; this view assumes no tab.
+    var onOpenSettings: (() -> Void)? = nil
 
     @State private var shows: [TMDBShow] = []
     @State private var searchText = ""
@@ -28,6 +33,15 @@ struct DiscoverView: View {
                 }
             }
             .navigationTitle("اكتشف أنمي")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Label("إغلاق", systemImage: "xmark.circle.fill")
+                    }
+                }
+            }
             .searchable(text: $searchText, prompt: "ابحث عن أنمي")
             .onSubmit(of: .search) {
                 Task { await runSearch() }
@@ -64,16 +78,31 @@ struct DiscoverView: View {
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
-            Button {
-                selectedTab = 3
-            } label: {
-                Label("الذهاب إلى الإعدادات", systemImage: "gearshape.fill")
-                    .font(.headline)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(Color.purple)
-                    .foregroundColor(.white)
-                    .clipShape(Capsule())
+            if let onOpenSettings {
+                Button {
+                    dismiss()
+                    onOpenSettings()
+                } label: {
+                    Label("الذهاب إلى الإعدادات", systemImage: "gearshape.fill")
+                        .font(.headline)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                        .background(Color.purple)
+                        .foregroundColor(.white)
+                        .clipShape(Capsule())
+                }
+            } else {
+                Button {
+                    dismiss()
+                } label: {
+                    Label("إغلاق", systemImage: "xmark.circle.fill")
+                        .font(.headline)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                        .background(Color.purple)
+                        .foregroundColor(.white)
+                        .clipShape(Capsule())
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

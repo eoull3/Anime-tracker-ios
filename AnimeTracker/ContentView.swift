@@ -3,6 +3,9 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.scenePhase) private var scenePhase
+    /// 0 الرئيسية، 1 قائمتي، 2 الجدول، 3 إحصائيات، 4 الإعدادات.
+    /// «اكتشف» لم يعد تبويبًا: يُفتح من «قائمتي»، و«الأصدقاء»
+    /// يُفتح من داخل «الإعدادات».
     @State private var selectedTab = 0
 
     private var colorScheme: ColorScheme? {
@@ -14,33 +17,38 @@ struct ContentView: View {
     }
 
     var body: some View {
-        // Anitr is a tracker first: "قائمتي" (continue watching) is
-        // the home tab, Discover is secondary, and stats/friends
-        // live together under "المزيد".
         TabView(selection: $selectedTab) {
-            MyListView()
+            HomeView(onOpenSettings: { selectedTab = 4 })
                 .tabItem {
-                    Label("قائمتي", systemImage: "play.rectangle.fill")
+                    Label("الرئيسية", systemImage: "house.fill")
                 }
                 .tag(0)
 
-            DiscoverView(selectedTab: $selectedTab)
+            MyListView(onOpenSettings: { selectedTab = 4 })
                 .tabItem {
-                    Label("اكتشف", systemImage: "sparkles")
+                    Label("قائمتي", systemImage: "play.rectangle.fill")
                 }
                 .tag(1)
 
-            MoreView()
+            ScheduleView()
                 .tabItem {
-                    Label("المزيد", systemImage: "ellipsis.circle.fill")
+                    Label("الجدول", systemImage: "calendar")
                 }
                 .tag(2)
+
+            NavigationStack {
+                StatsView()
+            }
+            .tabItem {
+                Label("إحصائيات", systemImage: "chart.bar.fill")
+            }
+            .tag(3)
 
             SettingsView()
                 .tabItem {
                     Label("الإعدادات", systemImage: "gearshape.fill")
                 }
-                .tag(3)
+                .tag(4)
         }
         .tint(.purple)
         .preferredColorScheme(colorScheme)
@@ -72,53 +80,6 @@ struct ContentView: View {
             default:
                 break
             }
-        }
-    }
-}
-
-// MARK: - More (stats + friends)
-
-private struct MoreView: View {
-    var body: some View {
-        NavigationStack {
-            List {
-                NavigationLink {
-                    StatsView()
-                } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("إحصائيات")
-                                .font(.headline)
-                            Text("ساعات المشاهدة، سلسلة الأيام والإنجازات")
-                                .font(.footnote)
-                                .foregroundColor(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "chart.bar.fill")
-                            .foregroundColor(.purple)
-                    }
-                    .padding(.vertical, 6)
-                }
-
-                NavigationLink {
-                    FriendsView()
-                } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("الأصدقاء")
-                                .font(.headline)
-                            Text("صدّر قائمتك وقارنها مع قائمة صديقك")
-                                .font(.footnote)
-                                .foregroundColor(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "person.2.fill")
-                            .foregroundColor(.purple)
-                    }
-                    .padding(.vertical, 6)
-                }
-            }
-            .navigationTitle("المزيد")
         }
     }
 }

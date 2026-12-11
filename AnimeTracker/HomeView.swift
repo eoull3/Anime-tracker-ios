@@ -1,0 +1,480 @@
+import SwiftUI
+
+// MARK: - Shared poster (also used by ScheduleView)
+
+/// Poster thumbnail for an entry; placeholder when there is no art.
+struct AnimePosterView: View {
+    let entry: AnimeEntry
+    var width: CGFloat
+    var height: CGFloat
+
+    var body: some View {
+        AsyncImage(url: entry.posterURL) { phase in
+            switch phase {
+            case .success(let image):
+                image
+                    .resizable()
+                    .scaledToFill()
+            case .failure:
+                placeholder
+            case .empty:
+                ZStack {
+                    placeholder
+                    ProgressView()
+                }
+            @unknown default:
+                placeholder
+            }
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            Color.purple.opacity(0.18)
+            Image(systemName: "photo")
+                .foregroundColor(.purple)
+        }
+    }
+}
+
+// MARK: - Home
+
+/// Tracker-first home: Stremio sync status, the latest tracked
+/// episodes (with a «غلط؟» fix), the next episodes to air and the
+/// «نسيت أنمي؟» stale reminders. Hidden entries never appear here.
+struct HomeView: View {
+    @EnvironmentObject private var store: Store
+    /// Switches to the Settings tab (owned by ContentView).
+    var onOpenSettings: () -> Void = {}
+
+    @State private var correctionEntry: AnimeEntry?
+
+    // MARK: Derived data
+
+    private var visibleById: [UUID: AnimeEntry] {
+        Dictionary(store.visibleEntries.map { ($0.id, $0) },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
+    private struct RecentItem: Identifiable {
+        let event: WatchEvent
+        let entry: AnimeEntry
+        var id: UUID { event.id }
+    }
+
+    /// Last 5 tracked episodes, historical imports excluded.
+    private var recentItems: [RecentItem] {
+        let visible = visibleById
+        return store.watchEvents
+            .filter { $0.isHistorical != true }
+            .sorted { $0.date > $1.date }
+            .compactMap { event in
+                visible[event.entryId].map { RecentItem(event: event, entry: $0) }
+            }
+            .prefix(5)
+            .map { $0 }
+    }
+
+    private struct UpcomingItem: Identifiable {
+        let entry: AnimeEntry
+        let episode: Int
+        let airDate: Date
+        var id: String { "\(entry.id.uuidString)-\(episode)" }
+    }
+
+    /// Nearest upcoming (or just-aired) episode per visible anime
+    /// being watched/planned, soonest first.
+    private var upcomingItems: [UpcomingItem] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        // Aired within the last two weeks still counts as «نزلت الآن»
+        // if it has not been watched yet; older dates are stale info.
+        let earliestRelevant = calendar.date(byAdding: .day, value: -14, to: today) ?? today
+
+        var items: [UpcomingItem] = []
+        for entry in store.visibleEntries
+        where entry.status == .watching || entry.status == .plan {
+            var candidates: [(episode: Int, airDate: Date)] =
+                (entry.upcomingEpisodes ?? []).map { ($0.episode, $0.airDate) }
+            if let number = entry.nextEpisodeNumber, let date = entry.nextEpisodeAirDate,
+               !candidates.contains(where: { $0.episode == number }) {
+                candidates.append((number, date))
+            }
+            let relevant = candidates
+                .filter { $0.airDate >= earliestRelevant && !entry.watchedSet.contains($0.episode) }
+                .sorted { $0.airDate < $1.airDate }
+            // Prefer the first today/future episode; otherwise the
+            // most recently aired unwatched one.
+            let chosen = relevant.first(where: { $0.airDate >= today }) ?? relevant.last
+            if let chosen {
+                items.append(UpcomingItem(entry: entry, episode: chosen.episode, airDate: chosen.airDate))
+            }
+        }
+        return items.sorted { $0.airDate < $1.airDate }
+    }
+
+    /// «نسيت أنمي؟»: visible watching anime with no activity for
+    /// `staleReminderDays` or more, stalest first.
+    private var staleEntries: [AnimeEntry] {
+        store.visibleEntries
+            .filter { $0.isStale(afterDays: store.staleReminderDays) }
+            .sorted {
+                ($0.lastActivityDate ?? .distantPast) < ($1.lastActivityDate ?? .distantPast)
+            }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    syncStatusBar
+
+                    if let recovery = store.dataRecoveryMessage {
+                        Label(recovery, systemImage: "externaldrive.badge.checkmark")
+                            .font(.footnote)
+                            .foregroundColor(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if store.visibleEntries.isEmpty {
+                        emptyState
+                    } else {
+                        recentSection
+                        upcomingSection
+                        if !staleEntries.isEmpty {
+                            staleSection
+                        }
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("الرئيسية")
+            .refreshable {
+                await store.syncStremio()
+            }
+            .sheet(item: $correctionEntry) { entry in
+                NavigationStack {
+                    MatchCorrectionView(entry: entry)
+                }
+            }
+        }
+    }
+
+    // MARK: - Stremio status bar
+
+    private var syncStatusBar: some View {
+        HStack(spacing: 12) {
+            Circle()
+                .fill(store.stremioConnected ? Color.green : Color.gray)
+                .frame(width: 12, height: 12)
+
+            VStack(alignment: .leading, spacing: 2) {
+                if store.stremioSyncing {
+                    Text("جارٍ المزامنة مع Stremio…")
+                        .font(.subheadline.weight(.semibold))
+                } else if store.stremioConnected {
+                    Text("Stremio متصل، التتبع التلقائي مفعّل")
+                        .font(.subheadline.weight(.semibold))
+                    Text(lastSyncText)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                } else {
+                    Text("Stremio غير متصل")
+                        .font(.subheadline.weight(.semibold))
+                    Text("اربطه عشان تنحسب مشاهداتك لحالها.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Spacer()
+
+            if store.stremioConnected {
+                Button {
+                    Task { await store.syncStremio() }
+                } label: {
+                    if store.stremioSyncing {
+                        ProgressView()
+                    } else {
+                        Text("مزامنة الآن")
+                            .font(.footnote.bold())
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.purple)
+                .disabled(store.stremioSyncing)
+            } else {
+                Button {
+                    onOpenSettings()
+                } label: {
+                    Text("اربط Stremio")
+                        .font(.footnote.bold())
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.purple)
+            }
+        }
+        .padding(14)
+        .background(Color.purple.opacity(0.10))
+        .cornerRadius(16)
+    }
+
+    private var lastSyncText: String {
+        let dates = [store.lastSyncDate, store.lastBackgroundRefreshDate].compactMap { $0 }
+        guard let latest = dates.max() else {
+            return "لسى ما صارت أول مزامنة."
+        }
+        return "آخر مزامنة: \(Self.relativeFormatter.localizedString(for: latest, relativeTo: Date()))"
+    }
+
+    // MARK: - Empty state
+
+    private var emptyState: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "play.tv.fill")
+                .font(.system(size: 56))
+                .foregroundColor(.purple)
+            Text("اربط Stremio وابدأ المشاهدة وراح تظهر هنا")
+                .font(.title3.bold())
+                .multilineTextAlignment(.center)
+            Text("أي حلقة تشاهدها بتنحسب هنا تلقائيًا، مع مواعيد الحلقات الجاية وتذكير إذا نسيت أنمي.")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+            Button {
+                onOpenSettings()
+            } label: {
+                Label("الذهاب إلى الإعدادات", systemImage: "gearshape.fill")
+                    .font(.headline)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(Color.purple)
+                    .foregroundColor(.white)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+        .padding(.horizontal, 16)
+    }
+
+    // MARK: - Recently tracked
+
+    private var recentSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("تم تتبعها مؤخرًا", systemImage: "checkmark.circle.fill")
+
+            if recentItems.isEmpty {
+                Text("لسى ما تتبعنا أي حلقة. شاهد حلقة في Stremio وبتلقاها هنا.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            } else {
+                ForEach(recentItems) { item in
+                    HStack(spacing: 12) {
+                        NavigationLink {
+                            EntryDetailView(entry: item.entry)
+                        } label: {
+                            HStack(spacing: 12) {
+                                AnimePosterView(entry: item.entry, width: 44, height: 64)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.entry.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundColor(.primary)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                    Text("الحلقة \(item.event.episode) • \(Self.relativeFormatter.localizedString(for: item.event.date, relativeTo: Date()))")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            // Fresh copy so correction works on
+                            // current data, not the row snapshot.
+                            correctionEntry = store.entry(id: item.entry.id) ?? item.entry
+                        } label: {
+                            Text("غلط؟")
+                                .font(.footnote.bold())
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(Color.orange.opacity(0.18))
+                                .foregroundColor(.orange)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("تصحيح مطابقة \(item.entry.title)")
+                    }
+                    .padding(12)
+                    .background(Color.secondary.opacity(0.10))
+                    .cornerRadius(16)
+                }
+            }
+        }
+    }
+
+    // MARK: - Next episodes
+
+    private var upcomingSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("الحلقة القادمة", systemImage: "calendar.badge.clock")
+
+            if upcomingItems.isEmpty {
+                Text("ما عندنا مواعيد حلقات جاية للحين. حدّث المواعيد من تبويب «الجدول».")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            } else {
+                ForEach(upcomingItems.prefix(10)) { item in
+                    NavigationLink {
+                        EntryDetailView(entry: item.entry)
+                    } label: {
+                        HStack(spacing: 12) {
+                            AnimePosterView(entry: item.entry, width: 54, height: 78)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.entry.title)
+                                    .font(.headline)
+                                    .foregroundColor(.primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Text("الحلقة \(item.episode)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(.purple)
+                                Text(Self.dateFormatter.string(from: item.airDate))
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Text(airBadgeText(for: item.airDate))
+                                .font(.caption.bold())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(isAired(item.airDate) ? Color.green.opacity(0.18) : Color.purple.opacity(0.14))
+                                .foregroundColor(isAired(item.airDate) ? .green : .purple)
+                                .clipShape(Capsule())
+                        }
+                        .padding(12)
+                        .background(Color.secondary.opacity(0.10))
+                        .cornerRadius(16)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func isAired(_ date: Date) -> Bool {
+        let calendar = Calendar.current
+        return calendar.startOfDay(for: date) <= calendar.startOfDay(for: Date())
+    }
+
+    private func airBadgeText(for date: Date) -> String {
+        let calendar = Calendar.current
+        let days = calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: Date()),
+            to: calendar.startOfDay(for: date)
+        ).day ?? 0
+        switch days {
+        case ...0:
+            return "نزلت الآن"
+        case 1:
+            return "بكرة"
+        case 2:
+            return "بعد يومين"
+        default:
+            return "بعد \(days) أيام"
+        }
+    }
+
+    // MARK: - Stale («نسيت أنمي؟»)
+
+    private var staleSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("نسيت أنمي؟", systemImage: "moon.zzz.fill")
+
+            ForEach(staleEntries) { entry in
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 12) {
+                        AnimePosterView(entry: entry, width: 44, height: 64)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(entry.title)
+                                .font(.headline)
+                                .lineLimit(2)
+                            Text(staleText(for: entry))
+                                .font(.caption)
+                                .foregroundColor(.orange)
+                        }
+                        Spacer()
+                    }
+                    HStack(spacing: 10) {
+                        Button {
+                            store.moveToPaused(entry)
+                        } label: {
+                            Label("انقلها لمتوقف", systemImage: "pause.circle.fill")
+                                .font(.footnote.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(Color.orange.opacity(0.85))
+                                .foregroundColor(.white)
+                                .cornerRadius(10)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            store.snoozeStaleReminder(entry)
+                        } label: {
+                            Label("لسى أتابعها", systemImage: "play.circle.fill")
+                                .font(.footnote.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(Color.purple)
+                                .foregroundColor(.white)
+                                .cornerRadius(10)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(14)
+                .background(Color.orange.opacity(0.10))
+                .cornerRadius(18)
+            }
+        }
+    }
+
+    private func staleText(for entry: AnimeEntry) -> String {
+        if let days = entry.daysSinceLastWatched {
+            return "ما شاهدته من \(days) يوم، والحلقة الجاية \(entry.nextEpisodeToWatch ?? 0)."
+        }
+        return "توقفت عن متابعته من فترة."
+    }
+
+    // MARK: - Helpers
+
+    private func sectionHeader(_ title: String, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .font(.title3.bold())
+            .foregroundColor(.primary)
+    }
+
+    private static let relativeFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.unitsStyle = .full
+        return formatter
+    }()
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+}

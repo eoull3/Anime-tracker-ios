@@ -76,6 +76,35 @@ struct UnmatchedStremioItem: Codable, Identifiable, Equatable {
 }
 
 
+/// One upcoming (or most-recently-aired) episode with its air date.
+/// Episode numbers are absolute (series-wide), matching
+/// `watchedEpisodeNumbers`. Stored on the entry so the UI/widget can
+/// show the next few air dates without a network request.
+struct UpcomingEpisode: Codable, Equatable, Identifiable {
+    var episode: Int
+    var airDate: Date
+
+    var id: String { "\(episode)-\(airDate.timeIntervalSince1970)" }
+
+    init(episode: Int, airDate: Date) {
+        self.episode = episode
+        self.airDate = airDate
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case episode, airDate
+    }
+
+    /// Tolerant decoding: a malformed element degrades to episode 0 /
+    /// distant past and is dropped by `AnimeEntry.normalizeProgress`,
+    /// instead of failing the whole entry.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        episode = try container.decodeIfPresent(Int.self, forKey: .episode) ?? 0
+        airDate = try container.decodeIfPresent(Date.self, forKey: .airDate) ?? .distantPast
+    }
+}
+
 struct AnimeEntry: Codable, Identifiable, Equatable {
     var id: UUID
     var tmdbId: Int?
@@ -133,6 +162,17 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     /// unchanged entries are skipped next time.
     var lastAniListUploadFingerprint: String?
     var lastMALUploadFingerprint: String?
+    // MARK: Anitr 2.4 fields (all optional for backward-compatible JSON)
+    /// True when the user hid this entry from tracking: excluded
+    /// from stale reminders, notifications, automatic Stremio /
+    /// AniList / MAL sync and next-episode refresh. Progress is
+    /// kept untouched; only the Stremio baseline/fingerprint move.
+    var hiddenFromTracking: Bool?
+    /// Next/last episodes with air dates (absolute numbering),
+    /// sorted by air date, deduplicated by episode. May include
+    /// the most recently aired episode; filter by date for
+    /// strictly-future episodes.
+    var upcomingEpisodes: [UpcomingEpisode]?
 
     init(
         id: UUID = UUID(),
@@ -170,7 +210,9 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         englishTitle: String? = nil,
         matchManuallyCorrected: Bool? = nil,
         lastAniListUploadFingerprint: String? = nil,
-        lastMALUploadFingerprint: String? = nil
+        lastMALUploadFingerprint: String? = nil,
+        hiddenFromTracking: Bool? = nil,
+        upcomingEpisodes: [UpcomingEpisode]? = nil
     ) {
         self.id = id
         self.tmdbId = tmdbId
@@ -208,6 +250,8 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         self.matchManuallyCorrected = matchManuallyCorrected
         self.lastAniListUploadFingerprint = lastAniListUploadFingerprint
         self.lastMALUploadFingerprint = lastMALUploadFingerprint
+        self.hiddenFromTracking = hiddenFromTracking
+        self.upcomingEpisodes = upcomingEpisodes
         normalizeProgress()
     }
 
@@ -223,6 +267,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         case seasons, externalSeasonMappings, mediaKind
         case firstAirYear, englishTitle, matchManuallyCorrected
         case lastAniListUploadFingerprint, lastMALUploadFingerprint
+        case hiddenFromTracking, upcomingEpisodes
     }
 
     /// Tolerant decoding: every field falls back to a safe default
@@ -269,8 +314,13 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         matchManuallyCorrected = try container.decodeIfPresent(Bool.self, forKey: .matchManuallyCorrected)
         lastAniListUploadFingerprint = try container.decodeIfPresent(String.self, forKey: .lastAniListUploadFingerprint)
         lastMALUploadFingerprint = try container.decodeIfPresent(String.self, forKey: .lastMALUploadFingerprint)
+        hiddenFromTracking = try container.decodeIfPresent(Bool.self, forKey: .hiddenFromTracking)
+        upcomingEpisodes = try container.decodeIfPresent([UpcomingEpisode].self, forKey: .upcomingEpisodes)
         normalizeProgress()
     }
+
+    /// Convenience for the optional 2.4 flag.
+    var isHiddenFromTracking: Bool { hiddenFromTracking == true }
 
     /// The exact watched set. Pre-2.3 entries (nil numbers) migrate
     /// to 1...watchedEpisodes, the only assumption the old
@@ -301,6 +351,30 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         if let baseline = lastSyncedStremioEpisodeNumbers {
             lastSyncedStremioEpisodeNumbers = Array(Set(baseline.filter { $0 > 0 })).sorted()
         }
+        upcomingEpisodes = Self.normalizedUpcoming(upcomingEpisodes)
+    }
+
+    /// Sorted by air date, deduplicated by episode (earliest date
+    /// wins), invalid episodes dropped, capped. Nil when empty so
+    /// pre-2.4 JSON round-trips unchanged.
+    static func normalizedUpcoming(_ episodes: [UpcomingEpisode]?) -> [UpcomingEpisode]? {
+        guard let episodes, !episodes.isEmpty else { return nil }
+        var earliestByEpisode: [Int: Date] = [:]
+        for item in episodes where item.episode > 0 && item.airDate > .distantPast {
+            if let existing = earliestByEpisode[item.episode] {
+                earliestByEpisode[item.episode] = min(existing, item.airDate)
+            } else {
+                earliestByEpisode[item.episode] = item.airDate
+            }
+        }
+        let normalized = earliestByEpisode
+            .map { UpcomingEpisode(episode: $0.key, airDate: $0.value) }
+            .sorted {
+                if $0.airDate != $1.airDate { return $0.airDate < $1.airDate }
+                return $0.episode < $1.episode
+            }
+        let capped = Array(normalized.prefix(16))
+        return capped.isEmpty ? nil : capped
     }
 
     mutating func setWatchedSet(_ set: Set<Int>) {
@@ -465,6 +539,69 @@ struct SharedListExport: Codable {
         self.entries = entries
         self.ownerName = ownerName
     }
+}
+
+/// Full private backup (Anitr 2.4): entries plus the watch-event
+/// history. Unlike `SharedListExport` this keeps ratings, hidden
+/// flags and sync baselines, so it is for the user's own restore,
+/// not for sharing. `kind` distinguishes it from a shared list on
+/// restore; older/hand-made files without it are still accepted
+/// when they carry `watchEvents`.
+struct BackupFile: Codable {
+    var kind: String?
+    var version: Int
+    var exportedAt: Date
+    var entries: [AnimeEntry]
+    var watchEvents: [WatchEvent]?
+    var ownerName: String?
+
+    init(
+        kind: String? = "anitr-backup",
+        version: Int = 2,
+        exportedAt: Date = Date(),
+        entries: [AnimeEntry],
+        watchEvents: [WatchEvent]? = nil,
+        ownerName: String? = nil
+    ) {
+        self.kind = kind
+        self.version = version
+        self.exportedAt = exportedAt
+        self.entries = entries
+        self.watchEvents = watchEvents
+        self.ownerName = ownerName
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kind, version, exportedAt, entries, watchEvents, ownerName
+    }
+
+    /// Tolerant decoding, mirroring `AnimeEntry`: missing fields
+    /// fall back to safe defaults instead of failing the restore.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decodeIfPresent(String.self, forKey: .kind)
+        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        exportedAt = try container.decodeIfPresent(Date.self, forKey: .exportedAt) ?? Date()
+        entries = try container.decodeIfPresent([AnimeEntry].self, forKey: .entries) ?? []
+        watchEvents = try container.decodeIfPresent([WatchEvent].self, forKey: .watchEvents)
+        ownerName = try container.decodeIfPresent(String.self, forKey: .ownerName)
+    }
+}
+
+/// «الحلقة القادمة» summary written as JSON for a future widget
+/// (App Group suite `group.com.ghazoul.animetracker`, key
+/// `widgetNextEpisodeJSON`; see Store.updateWidgetSummary).
+/// Dates are ISO8601 in the stored JSON.
+struct WidgetNextEpisodeSummary: Codable, Equatable {
+    var entryId: String
+    var title: String
+    var episode: Int?
+    var airDate: Date?
+    /// Raw stored poster value (TMDB path or full URL).
+    var posterPath: String?
+    /// Ready-to-load poster URL string, when derivable.
+    var posterURL: String?
+    var updatedAt: Date
 }
 
 // MARK: - Date parsing (Stremio / Cinemeta send ISO8601 strings)
