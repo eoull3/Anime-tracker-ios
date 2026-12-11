@@ -343,7 +343,15 @@ struct ProfileView: View {
         return store.watchEvents
             .filter { $0.isHistorical != true }
             .reduce(0) { total, event in
-                total + (event.durationMinutes ?? runtimeById[event.entryId] ?? 0)
+                let duration: Int
+                if let known = event.durationMinutes {
+                    duration = known
+                } else if let runtime = runtimeById[event.entryId] ?? nil {
+                    duration = runtime
+                } else {
+                    duration = 0
+                }
+                return total + duration
             }
     }
 

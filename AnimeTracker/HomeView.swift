@@ -8,73 +8,6 @@ struct AnimePosterView: View {
     var width: CGFloat
     var height: CGFloat
 
-    /// Completed works still waiting for a rating (3.1).
-    private var awaitingRating: [AnimeEntry] {
-        store.visibleEntries
-            .filter { ($0.status == .completed || $0.isFinished) && $0.rating == 0 }
-            .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
-    }
-
-    private var animeFilmCount: Int {
-        store.visibleEntries.filter { $0.isMovie }.count
-    }
-
-    private var knownWatchMinutes: Int {
-        let runtimeById = Dictionary(
-            store.entries.map { ($0.id, $0.episodeRuntimeMinutes) },
-            uniquingKeysWith: { first, _ in first })
-        return store.watchEvents
-            .filter { $0.isHistorical != true }
-            .reduce(0) { total, event in
-                total + (event.durationMinutes ?? runtimeById[event.entryId] ?? 0)
-            }
-    }
-
-    /// Episodes airing today (notification badge).
-    private var airingTodayCount: Int {
-        upcomingItems.filter { Calendar.current.isDateInToday($0.airDate) }.count
-    }
-
-    private struct WeekDay: Identifiable {
-        let day: Date
-        let items: [UpcomingItem]
-        var id: Date { day }
-    }
-
-    /// Today + 6 days, each with its upcoming episodes (3.1
-    /// weekly schedule cards). Uses every dated upcoming episode,
-    /// not just the nearest per entry.
-    private var weekDays: [WeekDay] {
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        var byDay: [Date: [UpcomingItem]] = [:]
-        for entry in store.visibleEntries
-        where entry.status == .watching || entry.status == .plan {
-            var candidates: [(episode: Int, airDate: Date)] =
-                (entry.upcomingEpisodes ?? []).map { ($0.episode, $0.airDate) }
-            if let number = entry.nextEpisodeNumber, let date = entry.nextEpisodeAirDate,
-               !candidates.contains(where: { $0.episode == number }) {
-                candidates.append((number, date))
-            }
-            var seenEpisodes: Set<Int> = []
-            for candidate in candidates
-            where !entry.watchedSet.contains(candidate.episode)
-                && seenEpisodes.insert(candidate.episode).inserted {
-                let day = calendar.startOfDay(for: candidate.airDate)
-                guard let offset = calendar.dateComponents([.day], from: today, to: day).day,
-                      (0..<7).contains(offset) else { continue }
-                byDay[day, default: []].append(
-                    UpcomingItem(entry: entry, episode: candidate.episode, airDate: candidate.airDate))
-            }
-        }
-        return (0..<7).compactMap { offset in
-            guard let day = calendar.date(byAdding: .day, value: offset, to: today)
-            else { return nil }
-            let items = (byDay[day] ?? []).sorted { $0.airDate < $1.airDate }
-            return WeekDay(day: day, items: items)
-        }
-    }
-
     var body: some View {
         AsyncImage(url: entry.posterURL) { phase in
             switch phase {
@@ -190,6 +123,81 @@ struct HomeView: View {
             }
         }
         return items.sorted { $0.airDate < $1.airDate }
+    }
+
+    /// Completed works still waiting for a rating (3.1).
+    private var awaitingRating: [AnimeEntry] {
+        store.visibleEntries
+            .filter { ($0.status == .completed || $0.isFinished) && $0.rating == 0 }
+            .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
+    }
+
+    private var animeFilmCount: Int {
+        store.visibleEntries.filter { $0.isMovie }.count
+    }
+
+    private var knownWatchMinutes: Int {
+        let runtimeById = Dictionary(
+            store.entries.map { ($0.id, $0.episodeRuntimeMinutes) },
+            uniquingKeysWith: { first, _ in first })
+        return store.watchEvents
+            .filter { $0.isHistorical != true }
+            .reduce(0) { total, event in
+                let duration: Int
+                if let known = event.durationMinutes {
+                    duration = known
+                } else if let runtime = runtimeById[event.entryId] ?? nil {
+                    duration = runtime
+                } else {
+                    duration = 0
+                }
+                return total + duration
+            }
+    }
+
+    /// Episodes airing today (notification badge).
+    private var airingTodayCount: Int {
+        upcomingItems.filter { Calendar.current.isDateInToday($0.airDate) }.count
+    }
+
+    private struct WeekDay: Identifiable {
+        let day: Date
+        let items: [UpcomingItem]
+        var id: Date { day }
+    }
+
+    /// Today + 6 days, each with its upcoming episodes (3.1
+    /// weekly schedule cards). Uses every dated upcoming episode,
+    /// not just the nearest per entry.
+    private var weekDays: [WeekDay] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        var byDay: [Date: [UpcomingItem]] = [:]
+        for entry in store.visibleEntries
+        where entry.status == .watching || entry.status == .plan {
+            var candidates: [(episode: Int, airDate: Date)] =
+                (entry.upcomingEpisodes ?? []).map { ($0.episode, $0.airDate) }
+            if let number = entry.nextEpisodeNumber, let date = entry.nextEpisodeAirDate,
+               !candidates.contains(where: { $0.episode == number }) {
+                candidates.append((number, date))
+            }
+            var seenEpisodes: Set<Int> = []
+            for candidate in candidates
+            where !entry.watchedSet.contains(candidate.episode)
+                && seenEpisodes.insert(candidate.episode).inserted {
+                let day = calendar.startOfDay(for: candidate.airDate)
+                guard let offset = calendar.dateComponents([.day], from: today, to: day).day,
+                      (0..<7).contains(offset) else { continue }
+                byDay[day, default: []].append(
+                    UpcomingItem(entry: entry, episode: candidate.episode, airDate: candidate.airDate))
+            }
+        }
+        return (0..<7).compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today)
+            else { return nil }
+            let items = (byDay[day] ?? []).sorted { $0.airDate < $1.airDate }
+            return WeekDay(day: day, items: items)
+        }
     }
 
     /// «نسيت أنمي؟»: visible watching anime with no activity for
