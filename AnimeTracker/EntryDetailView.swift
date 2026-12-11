@@ -6,7 +6,8 @@ struct EntryDetailView: View {
 
     @State private var entry: AnimeEntry
     @State private var showingDeleteConfirmation = false
-    @State private var showingMatchCorrection = false
+    @State private var activeSheet: DetailSheet?
+    @State private var showMoreWorkInfo = false
     @State private var didDelete = false
     @State private var storyExpanded = false
     @State private var providers: TMDBWatchRegion?
@@ -16,6 +17,13 @@ struct EntryDetailView: View {
     @State private var workInfoLoading = false
     @State private var workInfoLoaded = false
     @State private var showAllCharacters = false
+    /// Everything that used to make the page long now lives in
+    /// sheets / the ••• menu instead of inline sections.
+    private enum DetailSheet: String, Identifiable {
+        case match, manage, comments
+        var id: String { rawValue }
+    }
+
     init(entry: AnimeEntry) {
         _entry = State(initialValue: entry)
     }
@@ -23,21 +31,49 @@ struct EntryDetailView: View {
     var body: some View {
         Form {
             headerSection
-            storySection
-            workInfoSection
-            whereToWatchSection
             nextEpisodeSection
+            storySection
+            whereToWatchSection
+            workInfoSection
             EpisodeCardsSection(entry: entry)
-            TraktCommentsSection(entry: entry)
-            trackingSection
-            ratingSection
-            historySection
-            notesSection
-            matchSection
-            deleteSection
+            commentsSection
         }
         .navigationTitle(entry.preferredTitle(language: store.titleLanguage))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Menu {
+                    Button {
+                        activeSheet = .manage
+                    } label: {
+                        Label("التتبّع والتقييم والملاحظات",
+                              systemImage: "slider.horizontal.3")
+                    }
+                    Button {
+                        activeSheet = .match
+                    } label: {
+                        Label("تصحيح المطابقة", systemImage: "wand.and.stars")
+                    }
+                    Button {
+                        store.setHidden(entry, hidden: entry.hiddenFromTracking != true)
+                    } label: {
+                        if entry.hiddenFromTracking == true {
+                            Label("إلغاء الإخفاء من التتبع", systemImage: "eye.fill")
+                        } else {
+                            Label("إخفاء من التتبع", systemImage: "eye.slash.fill")
+                        }
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        showingDeleteConfirmation = true
+                    } label: {
+                        Label("حذف من قائمتي", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+            }
+        }
         .task {
             await store.enrichEntryDetails(entry)
             await loadProviders()
@@ -48,9 +84,27 @@ struct EntryDetailView: View {
                 entry = fresh
             }
         }
-        .sheet(isPresented: $showingMatchCorrection) {
-            NavigationStack {
-                MatchCorrectionView(entry: entry)
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .match:
+                NavigationStack {
+                    MatchCorrectionView(entry: entry)
+                }
+            case .manage:
+                manageSheet
+            case .comments:
+                NavigationStack {
+                    Form {
+                        TraktCommentsSection(entry: entry)
+                    }
+                    .navigationTitle("التعليقات")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("تم") { activeSheet = nil }
+                        }
+                    }
+                }
             }
         }
         .onChange(of: entry) { newValue in
@@ -74,6 +128,37 @@ struct EntryDetailView: View {
             Button("إلغاء", role: .cancel) {}
         } message: {
             Text("سيُحذف تتبّعك وتقييمك وملاحظاتك لهذا الأنمي من هذا الجهاز.")
+        }
+    }
+
+    // MARK: - Compact page pieces
+
+    private var commentsSection: some View {
+        Section {
+            Button {
+                activeSheet = .comments
+            } label: {
+                Label("التعليقات", systemImage: "bubble.left.and.bubble.right")
+            }
+        }
+    }
+
+    private var manageSheet: some View {
+        NavigationStack {
+            Form {
+                trackingSection
+                ratingSection
+                notesSection
+                historySection
+                matchSection
+            }
+            .navigationTitle("إدارة العمل")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("تم") { activeSheet = nil }
+                }
+            }
         }
     }
 
@@ -355,11 +440,12 @@ struct EntryDetailView: View {
             if workInfoLoading {
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text("نجيب معلومات العمل والشخصيات…")
+                    Text("نجيب معلومات العمل…")
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                 }
             } else if let info = workInfo {
+                // Short version: only the key facts show by default.
                 if let date = info.firstAirDate {
                     factRow(icon: "calendar", label: "تاريخ النزول", value: date)
                 }
@@ -367,42 +453,50 @@ struct EntryDetailView: View {
                     factRow(icon: "antenna.radiowaves.left.and.right",
                             label: "حالة العمل", value: status)
                 }
-                if let seasons = info.seasonCount {
-                    factRow(icon: "square.stack.3d.up", label: "المواسم",
-                            value: "\(seasons)")
-                }
                 if let episodes = info.episodeCount {
                     factRow(icon: "play.rectangle", label: "الحلقات",
                             value: "\(episodes)")
                 }
-                if !info.studios.isEmpty {
-                    companyRow(title: "الاستوديو", companies: info.studios)
-                }
-                if !info.producers.isEmpty {
-                    companyRow(title: "المنتجون", companies: info.producers)
-                }
-                ForEach(info.staff) { member in
-                    factRow(icon: "person.crop.rectangle",
-                            label: member.role, value: member.name)
-                }
-                if !info.characters.isEmpty {
-                    charactersRow(info.characters)
+                if let studio = info.studios.first {
+                    factRow(icon: "building.2", label: "الاستوديو",
+                            value: studio.name)
                 }
                 if info.identityUncertain == true {
-                    Label("هوية العمل غير مؤكدة من المصادر، فأخفينا ما قد يكون لعمل آخر. صحّح المطابقة إذا لاحظت خطأ.",
+                    Label("هوية العمل غير مؤكدة، صحّح المطابقة من القائمة (•••) إذا لاحظت خطأ.",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
                         .foregroundColor(.orange)
                 }
-                if let source = info.sourceNote {
-                    Text("البيانات من \(source).")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+
+                // Everything else is folded away.
+                let hasMore = info.seasonCount != nil
+                    || !info.producers.isEmpty
+                    || !info.staff.isEmpty
+                    || !info.characters.isEmpty
+                if hasMore {
+                    DisclosureGroup("المزيد عن العمل", isExpanded: $showMoreWorkInfo) {
+                        if let seasons = info.seasonCount {
+                            factRow(icon: "square.stack.3d.up", label: "المواسم",
+                                    value: "\(seasons)")
+                        }
+                        if !info.producers.isEmpty {
+                            companyRow(title: "المنتجون", companies: info.producers)
+                        }
+                        ForEach(info.staff) { member in
+                            factRow(icon: "person.crop.rectangle",
+                                    label: member.role, value: member.name)
+                        }
+                        if !info.characters.isEmpty {
+                            charactersRow(info.characters)
+                        }
+                        if let source = info.sourceNote {
+                            Text("البيانات من \(source).")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .font(.subheadline)
                 }
-            } else if workInfoLoaded {
-                Text("ما لقينا معلومات إضافية عن هذا العمل للحين. إذا كان مربوطًا بـ AniList أو TMDB بتظهر هنا الاستوديو والمنتجون والشخصيات.")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
             }
         }
     }
@@ -530,22 +624,6 @@ struct EntryDetailView: View {
 
     private var whereToWatchSection: some View {
         Section("وين تشاهده") {
-            HStack(spacing: 12) {
-                Image(systemName: "play.tv.fill")
-                    .font(.title3)
-                    .foregroundColor(Color.accentColor)
-                    .frame(width: 40, height: 40)
-                    .background(Color.accentColor.opacity(0.14))
-                    .cornerRadius(10)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Stremio")
-                        .font(.subheadline.weight(.semibold))
-                    Text("خيارك الحالي في Nexep")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                Spacer()
-            }
             StremioPlayButton(entry: entry, compact: true)
 
             if providersLoading {
@@ -555,33 +633,18 @@ struct EntryDetailView: View {
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                 }
-            } else if !store.hasTMDBKey {
-                Text("أضف مفتاح TMDB من الإعدادات عشان نعرض منصات البث والشراء المتوفرة في منطقتك.")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-            } else if entry.tmdbId == nil {
-                Text("هذا العمل غير مربوط بـ TMDB، فما نقدر نجيب منصات عرضه. صحّح المطابقة من تحت وبيظهر هنا.")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
             } else if let providers, !providers.isEmpty {
-                providerGroup(title: "بث", providers: providers.flatrate)
+                // Only subscription / free / ads logos. Rent, buy and
+                // the long explanations live behind the TMDB link.
+                providerGroup(title: "اشتراك", providers: providers.flatrate)
                 providerGroup(title: "مجاني", providers: providers.free)
                 providerGroup(title: "مع إعلانات", providers: providers.ads)
-                providerGroup(title: "إيجار", providers: providers.rent)
-                providerGroup(title: "شراء", providers: providers.buy)
                 if let link = providers.link, let url = URL(string: link) {
                     Link(destination: url) {
-                        Label("كل خيارات العرض (TMDB / JustWatch)", systemImage: "arrow.up.forward.square")
+                        Label("كل خيارات العرض", systemImage: "arrow.up.forward.square")
                             .font(.footnote.bold())
                     }
                 }
-                Text("بيانات المنصات من TMDB لمنطقة \(store.watchRegion)، وتقدر تغيّر المنطقة من الإعدادات.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            } else if providersLoaded {
-                Text("ما لقينا منصات عرض مسجلة لهذا العمل في منطقتك (\(store.watchRegion)) في TMDB.")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
             }
         }
     }
@@ -649,18 +712,12 @@ struct EntryDetailView: View {
     // MARK: - Next episode
 
     private var nextEpisodeSection: some View {
-        Section("الحلقة الجاية") {
+        Section {
             if entry.isFinished {
                 Label("أنهيت كل الحلقات 🎉", systemImage: "checkmark.seal.fill")
                     .foregroundColor(.green)
                 StremioPlayButton(entry: entry)
             } else {
-                HStack {
-                    Label("آخر حلقة شاهدتها", systemImage: "eye.fill")
-                    Spacer()
-                    Text(entry.lastWatchedEpisode.map { "\($0)" } ?? "لسى ما بدأت")
-                        .foregroundColor(.secondary)
-                }
                 HStack {
                     Label("الحلقة التالية", systemImage: "play.circle.fill")
                         .foregroundColor(Color.accentColor)
@@ -685,11 +742,6 @@ struct EntryDetailView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Color.accentColor)
-                    if entry.totalEpisodes == 0 {
-                        Text("عدد الحلقات الكلي غير معروف، فالتسجيل مفتوح بدون سقف.")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
                 }
             }
         }
@@ -760,7 +812,13 @@ struct EntryDetailView: View {
                 mappingIds: (entry.externalSeasonMappings ?? []).map { $0.malId }
             )
             Button {
-                showingMatchCorrection = true
+                // Close the manage sheet first, then open the match
+                // sheet (SwiftUI can't swap one item sheet for another
+                // in a single step).
+                activeSheet = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    activeSheet = .match
+                }
             } label: {
                 Label("تصحيح المطابقة", systemImage: "wand.and.stars")
             }
