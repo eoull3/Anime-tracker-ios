@@ -119,39 +119,47 @@ struct EntryDetailView: View {
     }
 
     private var trackingSection: some View {
-        Section("التتبّع") {
+        Section {
             Picker("الحالة", selection: $entry.status) {
                 ForEach(WatchStatus.allCases) { status in
                     Label(status.label, systemImage: status.systemImage)
                         .tag(status)
                 }
             }
+            .onChange(of: entry.status) { _ in
+                // Hand-picked status: sync must not overwrite it.
+                entry.statusManuallySet = true
+            }
+
+            if entry.statusManuallySet == true {
+                HStack {
+                    Label("الحالة مضبوطة يدويًا، المزامنة ما تغيّرها", systemImage: "hand.raised.fill")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button("إعادة الحالة تلقائية") {
+                        store.resetStatusToAutomatic(entry)
+                    }
+                    .font(.footnote)
+                }
+            }
 
             Stepper(
                 "الحلقات المشاهدة: \(entry.watchedEpisodes)",
-                value: $entry.watchedEpisodes,
+                value: watchedCountBinding,
                 in: 0...(entry.totalEpisodes > 0 ? entry.totalEpisodes : 10000)
             )
-            .onChange(of: entry.watchedEpisodes) { watched in
-                if entry.totalEpisodes > 0, watched >= entry.totalEpisodes {
-                    entry.status = .completed
-                } else if watched > 0, entry.status == .plan {
-                    entry.status = .watching
-                }
-                if watched > 0 {
-                    entry.lastWatched = Date()
-                }
-            }
+            Text("تنزيل التقدم يدويًا يثبت: المزامنة تضيف الحلقات الجديدة فقط فوق تصحيحك، ما ترجع الرقم القديم.")
+                .font(.caption)
+                .foregroundColor(.secondary)
 
             Stepper(
                 "إجمالي الحلقات: \(entry.totalEpisodes)",
                 value: $entry.totalEpisodes,
                 in: 0...10000
             )
-            .onChange(of: entry.totalEpisodes) { total in
-                if total > 0, entry.watchedEpisodes > total {
-                    entry.watchedEpisodes = total
-                }
+            .onChange(of: entry.totalEpisodes) { _ in
+                entry.normalizeProgress()
             }
 
             Toggle(isOn: $entry.favorite) {
@@ -159,7 +167,42 @@ struct EntryDetailView: View {
                     .foregroundColor(entry.favorite ? .pink : .primary)
             }
             .tint(.pink)
+        } header: {
+            Text("التتبّع")
         }
+    }
+
+    /// Stepper binding over the exact watched set: increasing adds
+    /// the smallest unwatched episodes, decreasing removes the
+    /// highest watched ones. Gaps elsewhere are preserved.
+    private var watchedCountBinding: Binding<Int> {
+        Binding(
+            get: { entry.watchedEpisodes },
+            set: { newCount in
+                var set = entry.watchedSet
+                if newCount > set.count {
+                    var episode = 1
+                    while set.count < newCount {
+                        if !set.contains(episode) {
+                            set.insert(episode)
+                        }
+                        episode += 1
+                    }
+                } else if newCount < set.count {
+                    for episode in set.sorted().reversed() where set.count > newCount {
+                        set.remove(episode)
+                    }
+                }
+                entry.setWatchedSet(set)
+                if newCount > 0 {
+                    entry.lastWatched = Date()
+                }
+                if entry.totalEpisodes > 0,
+                   (1...entry.totalEpisodes).allSatisfy({ set.contains($0) }) {
+                    entry.status = .completed
+                }
+            }
+        )
     }
 
     private var ratingSection: some View {
@@ -230,25 +273,44 @@ struct EntryDetailView: View {
                 HStack {
                     Label("آخر حلقة شاهدتها", systemImage: "eye.fill")
                     Spacer()
-                    Text(entry.watchedEpisodes > 0 ? "\(entry.watchedEpisodes)" : "لسى ما بدأت")
+                    Text(entry.lastWatchedEpisode.map { "\($0)" } ?? "لسى ما بدأت")
                         .foregroundColor(.secondary)
                 }
                 HStack {
                     Label("الحلقة التالية", systemImage: "play.circle.fill")
                         .foregroundColor(.purple)
                     Spacer()
-                    Text("\(entry.watchedEpisodes + 1)")
+                    Text("\(entry.nextEpisodeToWatch ?? 0)")
                         .font(.headline)
                 }
                 Text(nextEpisodeStatusText)
                     .font(.subheadline)
                     .foregroundColor(.secondary)
+                if let reason = store.incrementBlockReason(for: entry) {
+                    Label(reason, systemImage: "checkmark.circle")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                } else {
+                    Button {
+                        store.incrementEpisode(entry)
+                    } label: {
+                        Label("شاهدت حلقة ✓", systemImage: "plus.circle.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.purple)
+                    if entry.totalEpisodes == 0 {
+                        Text("عدد الحلقات الكلي غير معروف، فالتسجيل مفتوح بدون سقف.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
             }
         }
     }
 
     private var nextEpisodeStatusText: String {
-        let next = entry.watchedEpisodes + 1
+        let next = entry.nextEpisodeToWatch ?? entry.watchedEpisodes + 1
         if let airDate = entry.nextEpisodeAirDate {
             let date = Self.dateFormatter.string(from: airDate)
             return airDate > Date()
@@ -267,7 +329,7 @@ struct EntryDetailView: View {
 
     private var gridEpisodeCount: Int {
         if entry.totalEpisodes > 0 { return entry.totalEpisodes }
-        return max(entry.watchedEpisodes + 12, 12)
+        return max((entry.watchedSet.max() ?? 0) + 12, 12)
     }
 
     private var episodeGridSection: some View {
@@ -278,7 +340,7 @@ struct EntryDetailView: View {
                 }
             }
             .padding(.vertical, 4)
-            Text("اضغط حلقة لتعيين تقدمك عندها، واضغط آخر حلقة مشاهدة مرة ثانية للتراجع خطوة.")
+            Text("اضغط أي حلقة لتعليمها مشاهدة أو إلغائها وحدها. الفجوات تنحفظ: مشاهدة ١ و٢ و٥ تعني الحلقة الجاية ٣.")
                 .font(.caption)
                 .foregroundColor(.secondary)
         } header: {
@@ -287,14 +349,10 @@ struct EntryDetailView: View {
     }
 
     private func episodeCell(_ episode: Int) -> some View {
-        let watched = episode <= entry.watchedEpisodes
-        let isNext = episode == entry.watchedEpisodes + 1 && !entry.isFinished
+        let watched = entry.watchedSet.contains(episode)
+        let isNext = episode == entry.nextEpisodeToWatch
         return Button {
-            if episode == entry.watchedEpisodes {
-                store.setProgress(entry, to: episode - 1)
-            } else {
-                store.setProgress(entry, to: episode)
-            }
+            store.toggleEpisode(entry, episode: episode)
         } label: {
             Text("\(episode)")
                 .font(.footnote.weight(isNext || watched ? .bold : .regular))

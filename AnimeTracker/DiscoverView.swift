@@ -257,7 +257,12 @@ struct DiscoverView: View {
             totalEpisodes: details?.numberOfEpisodes ?? 0,
             watchedEpisodes: 0,
             status: .plan,
-            genres: genres
+            genres: genres,
+            episodeRuntimeMinutes: details?.episodeRunTime?.first,
+            seasons: (details?.seasonInfos.isEmpty ?? true) ? nil : details?.seasonInfos,
+            mediaKind: "series",
+            firstAirYear: details?.firstAirYear,
+            englishTitle: details?.englishName
         )
         store.addOrUpdate(entry)
         addedMessage = "أُضيف «\(entry.title)» إلى قائمتك."

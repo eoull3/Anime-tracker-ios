@@ -10,13 +10,13 @@ struct AnimeTrackerApp: App {
         // BGTaskScheduler handlers must be registered before the app
         // finishes launching.
         BackgroundRefreshService.register(store: store)
+        BackgroundRefreshService.schedule()
     }
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
-                .preferredColorScheme(.dark)
         }
     }
 }

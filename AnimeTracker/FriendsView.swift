@@ -22,14 +22,16 @@ struct FriendsView: View {
     @State private var importedAt: Date?
     @State private var importError: String?
     @State private var addedMessage: String?
+    @State private var includeNotes = false
+    @State private var includeRatings = false
+    @State private var friendName = ""
 
     // MARK: Matching
 
     private func normalizedTitle(_ title: String) -> String {
-        title
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .split(whereSeparator: { $0.isWhitespace })
+        title.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
             .joined(separator: " ")
     }
 
@@ -52,11 +54,19 @@ struct FriendsView: View {
             if mineId == friendId { return true }
             hasSharedIdKind = true
         }
+        if let mineId = mine.imdbId, let friendId = friend.imdbId, !mineId.isEmpty, !friendId.isEmpty {
+            if mineId == friendId { return true }
+            hasSharedIdKind = true
+        }
+        if let mineId = mine.stremioId, let friendId = friend.stremioId, !mineId.isEmpty, !friendId.isEmpty {
+            if mineId == friendId { return true }
+            hasSharedIdKind = true
+        }
         if hasSharedIdKind { return false }
 
-        let myTitles = Set([mine.title, mine.originalTitle].map(normalizedTitle))
+        let myTitles = Set([mine.title, mine.originalTitle, mine.englishTitle ?? ""].map(normalizedTitle))
             .subtracting([""])
-        let friendTitles = Set([friend.title, friend.originalTitle].map(normalizedTitle))
+        let friendTitles = Set([friend.title, friend.originalTitle, friend.englishTitle ?? ""].map(normalizedTitle))
             .subtracting([""])
         return !myTitles.isDisjoint(with: friendTitles)
     }
@@ -106,6 +116,13 @@ struct FriendsView: View {
             ) { result in
                 handleImport(result)
             }
+            .onAppear {
+                if importedEntries == nil, let saved = store.savedFriendList {
+                    importedEntries = saved.entries
+                    importedAt = saved.exportedAt
+                    friendName = saved.ownerName ?? ""
+                }
+            }
             .onChange(of: store.entries) { _ in
                 // The prepared export file no longer matches the list.
                 exportURL = nil
@@ -146,6 +163,13 @@ struct FriendsView: View {
                     .font(.subheadline)
                     .foregroundColor(.secondary)
             } else {
+                Text("عندك \(store.entries.count) أنمي في قائمتك. التصدير آمن افتراضيًا: بدون ملاحظاتك الخاصة وتقييماتك، والمعرفات اللازمة للمطابقة فقط.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Toggle("مشاركة ملاحظاتي الخاصة", isOn: $includeNotes)
+                Toggle("مشاركة تقييماتي", isOn: $includeRatings)
                 Text("عندك \(store.entries.count) أنمي في قائمتك. جهّز ملف المشاركة ثم أرسله لصديقك.")
                     .font(.subheadline)
                     .foregroundColor(.secondary)
@@ -191,7 +215,7 @@ struct FriendsView: View {
 
     private func prepareExport() {
         exportError = nil
-        guard let data = store.exportData() else {
+        guard let data = store.exportData(includeNotes: includeNotes, includeRatings: includeRatings) else {
             exportURL = nil
             exportError = "تعذّر تجهيز ملف التصدير. جرّب مرة ثانية."
             return
@@ -219,6 +243,9 @@ struct FriendsView: View {
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            TextField("اسم صديقك (اختياري)", text: $friendName)
+                .textFieldStyle(.roundedBorder)
+
             Button {
                 showingImporter = true
             } label: {
@@ -245,8 +272,14 @@ struct FriendsView: View {
                         self.importedEntries = nil
                         importedAt = nil
                         addedMessage = nil
+                        store.clearFriendList()
                     }
                     .font(.footnote)
+                }
+                if !friendName.isEmpty {
+                    Text("قائمة: \(friendName)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
                 if let importedAt {
                     Text("تاريخ تصدير ملف صديقك: \(Self.dateFormatter.string(from: importedAt))")
@@ -298,6 +331,13 @@ struct FriendsView: View {
             importedEntries = decoded.entries
             importedAt = decoded.exportedAt
             addedMessage = nil
+            let name = friendName.trimmingCharacters(in: .whitespacesAndNewlines)
+            store.saveFriendList(SharedListExport(
+                version: 1,
+                exportedAt: decoded.exportedAt ?? Date(),
+                entries: decoded.entries,
+                ownerName: name.isEmpty ? decoded.ownerName : name
+            ))
         }
     }
 
@@ -306,15 +346,15 @@ struct FriendsView: View {
     /// strategy are tried so older exports still import.
     private static func decodeImportedList(
         from data: Data
-    ) -> (entries: [AnimeEntry], exportedAt: Date?)? {
+    ) -> (entries: [AnimeEntry], exportedAt: Date?, ownerName: String?)? {
         for strategy in [JSONDecoder.DateDecodingStrategy.iso8601, .deferredToDate] {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = strategy
             if let export = try? decoder.decode(SharedListExport.self, from: data) {
-                return (export.entries, export.exportedAt)
+                return (export.entries, export.exportedAt, export.ownerName)
             }
             if let entries = try? decoder.decode([AnimeEntry].self, from: data) {
-                return (entries, nil)
+                return (entries, nil, nil)
             }
         }
         return nil
@@ -529,7 +569,7 @@ struct FriendsView: View {
         copy.rating = 0
         copy.notes = ""
         copy.favorite = false
-        store.addOrUpdate(copy)
+        store.addOrUpdate(copy, historicalImport: true)
         addedMessage = "أُضيف «\(friendEntry.title)» إلى قائمتك، وصار ضمن اللي تشاهدانه معًا."
     }
 

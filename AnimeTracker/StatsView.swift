@@ -58,26 +58,37 @@ struct StatsView: View {
         Dictionary(store.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
+    /// Activity events only: historical imports are excluded so a
+    /// first sync does not inflate this period or the streak.
+    private var activityEvents: [WatchEvent] {
+        store.watchEvents.filter { $0.isHistorical != true }
+    }
+
     private var periodEvents: [WatchEvent] {
         let calendar = Calendar.current
         let now = Date()
-        return store.watchEvents.filter {
+        return activityEvents.filter {
             calendar.isDate($0.date, equalTo: now, toGranularity: period.calendarComponent)
         }
     }
 
-    private func minutes(for event: WatchEvent) -> Int {
+    /// Known runtime only — no silent 24-minute assumption.
+    private func minutes(for event: WatchEvent) -> Int? {
         if let duration = event.durationMinutes, duration > 0 {
             return duration
         }
         if let runtime = entriesById[event.entryId]?.episodeRuntimeMinutes, runtime > 0 {
             return runtime
         }
-        return 24
+        return nil
     }
 
     private var periodMinutes: Int {
-        periodEvents.reduce(0) { $0 + minutes(for: $1) }
+        periodEvents.reduce(0) { $0 + (minutes(for: $1) ?? 0) }
+    }
+
+    private var periodUnknownRuntimeCount: Int {
+        periodEvents.filter { minutes(for: $0) == nil }.count
     }
 
     private var periodHoursText: String {
@@ -122,7 +133,7 @@ struct StatsView: View {
 
     private var watchedDays: Set<Date> {
         let calendar = Calendar.current
-        return Set(store.watchEvents.map { calendar.startOfDay(for: $0.date) })
+        return Set(activityEvents.map { calendar.startOfDay(for: $0.date) })
     }
 
     private var currentStreak: Int {
@@ -168,14 +179,14 @@ struct StatsView: View {
     private var maxEpisodesInOneDay: Int {
         let calendar = Calendar.current
         var counts: [Date: Int] = [:]
-        for event in store.watchEvents {
+        for event in activityEvents {
             counts[calendar.startOfDay(for: event.date), default: 0] += 1
         }
         return counts.values.max() ?? 0
     }
 
     private var achievements: [StatsAchievement] {
-        let total = store.watchEvents.count
+        let total = activityEvents.count
         return [
             StatsAchievement(
                 id: "first-episode",
@@ -229,7 +240,7 @@ struct StatsView: View {
     }
 
     private var recentEvents: [WatchEvent] {
-        Array(store.watchEvents.sorted { $0.date > $1.date }.prefix(10))
+        Array(activityEvents.sorted { $0.date > $1.date }.prefix(10))
     }
 
     // MARK: Body
@@ -296,7 +307,9 @@ struct StatsView: View {
                     systemImage: "play.rectangle.fill"
                 )
                 statCard(
-                    title: "ساعات تقديرية",
+                    title: periodUnknownRuntimeCount > 0
+                        ? "ساعات معروفة المدة (و\(periodUnknownRuntimeCount) حلقة بلا مدة)"
+                        : "ساعات المشاهدة",
                     value: periodHoursText,
                     systemImage: "clock.fill"
                 )
@@ -311,6 +324,10 @@ struct StatsView: View {
                     systemImage: "heart.fill"
                 )
             }
+
+            Text("الحلقات المستوردة تاريخيًا ما تنحسب في نشاط الفترة ولا السلسلة، والساعات تنحسب من مدة الحلقة المعروفة فقط بدون افتراض ٢٤ دقيقة.")
+                .font(.caption)
+                .foregroundColor(.secondary)
 
             genresCard
         }

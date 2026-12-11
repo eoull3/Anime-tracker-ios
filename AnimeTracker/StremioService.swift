@@ -140,10 +140,22 @@ struct StremioService {
 
     // MARK: - Cinemeta
 
-    /// Series metadata (genres, country, episode list) from Cinemeta.
-    /// Returns nil when Cinemeta has no entry for the IMDb id.
-    func fetchCinemeta(imdbId: String) async throws -> CinemetaMeta? {
-        let url = URL(string: "https://v3-cinemeta.strem.io/meta/series/\(imdbId).json")!
+    /// Metadata (genres, country, episode list) from Cinemeta for a
+    /// series or movie IMDb id. Cached memory + disk (7 days;
+    /// "not found" 1 day) so repeat syncs skip the request entirely.
+    /// Returns nil when Cinemeta has no entry for the id.
+    func fetchCinemeta(imdbId: String, type: String = "series") async throws -> CinemetaMeta? {
+        let kind = type == "movie" ? "movie" : "series"
+        let cacheKey = "cinemeta:\(kind):\(imdbId)"
+        if let cached = await MetadataCache.shared.data(forKey: cacheKey) {
+            if cached.isEmpty {
+                return nil
+            }
+            if let decoded = try? JSONDecoder().decode(CinemetaMeta.self, from: cached) {
+                return decoded
+            }
+        }
+        let url = URL(string: "https://v3-cinemeta.strem.io/meta/\(kind)/\(imdbId).json")!
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
@@ -156,143 +168,332 @@ struct StremioService {
         }
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 404 {
+                await MetadataCache.shared.storeMissing(forKey: cacheKey, ttl: 24 * 60 * 60)
                 return nil
             }
             guard (200..<300).contains(http.statusCode) else {
                 throw StremioError.server("رمز \(http.statusCode)")
             }
         }
-        do {
-            return try JSONDecoder().decode(CinemetaResponse.self, from: data).meta
-        } catch {
+        let meta = try? JSONDecoder().decode(CinemetaResponse.self, from: data).meta
+        if let meta, let encoded = try? JSONEncoder().encode(meta) {
+            await MetadataCache.shared.store(encoded, forKey: cacheKey, ttl: 7 * 24 * 60 * 60)
+        } else if meta == nil {
+            await MetadataCache.shared.storeMissing(forKey: cacheKey, ttl: 24 * 60 * 60)
+        }
+        return meta
+    }
+
+    // MARK: - Video id parsing
+
+    /// Parsed form of a Stremio `video_id`.
+    ///
+    /// Known shapes (logical tests):
+    /// - `tt1234567:2:5`   -> imdb, season 2, episode 5
+    /// - `kitsu:1234:5`    -> kitsu id 1234, episode 5 (NO season;
+    ///   the old parser read season 1234, episode 5)
+    /// - `mal:1234:5`      -> mal id 1234, episode 5
+    /// - `anilist:1234:5`  -> anilist id 1234, episode 5
+    /// - `provider:1234:2:5` -> other provider, season 2, episode 5
+    /// - `tt1234567`, `kitsu:1234`, `mal:1234` -> movie / whole item
+    enum ParsedVideoId: Equatable {
+        case episode(provider: String, itemId: String, season: Int?, episode: Int)
+        case movie(provider: String, itemId: String)
+    }
+
+    static func parseVideoId(_ videoId: String?) -> ParsedVideoId? {
+        guard let videoId, !videoId.isEmpty else { return nil }
+        let parts = videoId.split(separator: ":").map(String.init)
+        guard let first = parts.first, !first.isEmpty else { return nil }
+
+        // IMDb ids start with "tt" followed by digits.
+        let isIMDb = first.hasPrefix("tt")
+            && first.dropFirst(2).allSatisfy { $0.isNumber }
+            && first.count > 2
+        if isIMDb {
+            if parts.count == 1 {
+                return .movie(provider: "imdb", itemId: first)
+            }
+            if parts.count == 3,
+               let season = Int(parts[1]),
+               let episode = Int(parts[2]),
+               episode > 0 {
+                return .episode(provider: "imdb", itemId: first, season: season, episode: episode)
+            }
             return nil
         }
+
+        let provider = first.lowercased()
+        guard parts.count >= 2, !parts[1].isEmpty else { return nil }
+        if parts.count == 2 {
+            return .movie(provider: provider, itemId: parts[1])
+        }
+        if parts.count == 3 {
+            // kitsu/mal/anilist (and similar anime addons):
+            // provider:itemId:episode — there is no season part.
+            guard let episode = Int(parts[2]), episode > 0 else { return nil }
+            return .episode(provider: provider, itemId: parts[1], season: nil, episode: episode)
+        }
+        if parts.count == 4 {
+            guard let season = Int(parts[2]),
+                  let episode = Int(parts[3]),
+                  episode > 0 else { return nil }
+            return .episode(provider: provider, itemId: parts[1], season: season, episode: episode)
+        }
+        return nil
     }
 
-    // MARK: - Watched progress
-
-    /// Best estimate of watched episodes from a Stremio state:
-    /// flaggedWatched, the watched bitfield, and the last video_id,
-    /// taking the largest sensible value, capped by `total` when known.
-    ///
-    /// Smart 85% rule for the *current* episode (the one in `video_id`):
-    /// merely opening an episode must not count it as watched. The
-    /// current episode counts only when the item is flaggedWatched, the
-    /// watched bitfield already includes it, or playback reached at
-    /// least 85% (`timeOffset / duration >= 0.85`, when both are known
-    /// and positive). Concretely:
-    /// - The bitfield candidate is used as-is (Stremio only sets a bit
-    ///   for episodes it considers watched).
-    /// - The video_id candidate is the cumulative count up to and
-    ///   including the current episode, except when a playback ratio is
-    ///   available and below 85% — then only the episodes *before* the
-    ///   current one count (cumulative - 1).
-    /// - When no ratio is available (duration/timeOffset missing or
-    ///   zero), the video_id candidate counts as before, for
-    ///   compatibility with states that carry no playback position.
-    /// - flaggedWatched with a known total returns the total.
-    ///
-    /// This never lowers stored progress on its own: the caller takes
-    /// `max(existing, watchedCount(...))` when merging.
-    static func watchedCount(state: StremioState?, totalEpisodes: Int, videos: [CinemetaVideo]) -> Int {
-        guard let state else { return 0 }
-        if state.flaggedWatched == true, totalEpisodes > 0 {
-            return totalEpisodes
-        }
-
-        var candidates: [Int] = []
-        if let bitCount = watchedBitCount(state.watched) {
-            candidates.append(bitCount)
-        }
-        if let cumulative = cumulativeCount(videoId: state.videoId, videos: videos) {
-            candidates.append(currentEpisodeCount(
-                cumulative: cumulative,
-                state: state
-            ))
-        }
-
-        var watched = candidates.max() ?? 0
-        if totalEpisodes > 0 {
-            watched = min(watched, totalEpisodes)
-        }
-        return max(0, watched)
+    /// Providers whose ids are anime-specific by construction.
+    static func isAnimeProvider(_ provider: String) -> Bool {
+        ["kitsu", "mal", "anilist"].contains(provider.lowercased())
     }
 
-    /// Applies the 85% rule to the cumulative count implied by the
-    /// current `video_id` (see `watchedCount`).
-    private static func currentEpisodeCount(cumulative: Int, state: StremioState) -> Int {
+    // MARK: - Watched progress (exact episode set)
+
+    /// Exact set of watched absolute episode numbers from a Stremio
+    /// state. Sources, unioned:
+    /// - `flaggedWatched`: every known episode (movie: {1}).
+    /// - The watched bitfield, mapped through the Cinemeta video
+    ///   list with the anchor offset (see `bitfieldEpisodeSet`), so
+    ///   watching {1,2,5} stays {1,2,5}, not "3 episodes".
+    /// - The current `video_id`, only when it passes the 85% rule
+    ///   (flagged, already in the bitfield, playback >= 85%, or no
+    ///   playback ratio available for compatibility). Only that one
+    ///   episode is added — jumping to episode 5 does not invent
+    ///   episodes 1-4.
+    static func watchedEpisodeSet(
+        state: StremioState?,
+        totalEpisodes: Int,
+        videos: [CinemetaVideo],
+        seasons: [SeasonInfo] = [],
+        isMovie: Bool = false
+    ) -> Set<Int> {
+        guard let state else { return [] }
         if state.flaggedWatched == true {
-            return cumulative
+            if isMovie { return [1] }
+            if totalEpisodes > 0 { return Set(1...totalEpisodes) }
+        }
+
+        var result = bitfieldEpisodeSet(state.watched, videos: videos, seasons: seasons)
+
+        if let parsed = parseVideoId(state.videoId) {
+            switch parsed {
+            case .movie:
+                if isMovie, currentEpisodeCounts(state: state, alreadyWatched: result.contains(1)) {
+                    result.insert(1)
+                }
+            case .episode(_, _, let season, let episode):
+                if let absolute = absoluteEpisode(
+                    season: season,
+                    episode: episode,
+                    videos: videos,
+                    seasons: seasons
+                ), currentEpisodeCounts(state: state, alreadyWatched: result.contains(absolute)) {
+                    result.insert(absolute)
+                }
+            }
+        }
+
+        result = result.filter { $0 > 0 }
+        if totalEpisodes > 0 {
+            result = result.filter { $0 <= totalEpisodes }
+        }
+        return result
+    }
+
+    /// Count form kept for callers that only need a number.
+    static func watchedCount(state: StremioState?, totalEpisodes: Int, videos: [CinemetaVideo]) -> Int {
+        watchedEpisodeSet(state: state, totalEpisodes: totalEpisodes, videos: videos).count
+    }
+
+    /// The 85% rule for the current episode: opening an episode
+    /// must not count it. Counts when flagged, already bitfield-
+    /// watched, playback reached 85%, or no ratio is available.
+    private static func currentEpisodeCounts(state: StremioState, alreadyWatched: Bool) -> Bool {
+        if state.flaggedWatched == true || alreadyWatched {
+            return true
         }
         guard let duration = state.duration, duration > 0,
-              let timeOffset = state.timeOffset, timeOffset > 0 else {
-            // No usable playback ratio: keep the previous behaviour.
-            return cumulative
+              let timeOffset = state.timeOffset else {
+            return true
         }
+        // A present-but-zero offset means merely opened: not watched.
         return timeOffset / duration >= 0.85
-            ? cumulative
-            : max(0, cumulative - 1)
     }
 
-    /// Decodes the watched bitfield "{anchorVideoId}:{anchorLength}:{base64 zlib}"
-    /// and counts the set bits. The anchor video id itself contains colons,
-    /// so only the last two components are length and payload.
-    static func watchedBitCount(_ watched: String?) -> Int? {
+    /// Absolute (series-wide) episode number for a season/episode
+    /// pair, using TMDB season sizes when available, else the
+    /// Cinemeta list, else season 1 / no-season positions only.
+    static func absoluteEpisode(
+        season: Int?,
+        episode: Int,
+        videos: [CinemetaVideo],
+        seasons: [SeasonInfo]
+    ) -> Int? {
+        guard episode > 0 else { return nil }
+        guard let season else {
+            // kitsu/mal/anilist episode numbers are already absolute
+            // within their (per-season) entry; for a single-entry
+            // local model they are the best absolute estimate.
+            return episode
+        }
+        if season == 0 {
+            return nil // special; not part of regular numbering
+        }
+        if !seasons.isEmpty {
+            var offset = 0
+            for info in seasons.sorted(by: { $0.seasonNumber < $1.seasonNumber }) {
+                if info.seasonNumber == season {
+                    return offset + episode
+                }
+                if info.seasonNumber < season {
+                    offset += info.episodeCount
+                }
+            }
+            return offset + episode
+        }
+        let regular = sortedVideos(videos).filter { ($0.season ?? 1) > 0 }
+        if !regular.isEmpty {
+            let earlier = regular.filter { ($0.season ?? 1) < season }.count
+            let inSeason = regular.filter {
+                ($0.season ?? 1) == season && ($0.episodeNumber ?? 0) <= episode
+            }.count
+            if earlier + inSeason > 0 {
+                return earlier + inSeason
+            }
+        }
+        return season == 1 ? episode : nil
+    }
+
+    /// Videos in Stremio's bitfield order: season, then episode,
+    /// then release date. Videos without series info (season nil
+    /// from Cinemeta specials) sort first, matching stremio-core.
+    static func sortedVideos(_ videos: [CinemetaVideo]) -> [CinemetaVideo] {
+        videos.sorted {
+            let leftSeason = $0.season ?? -1
+            let rightSeason = $1.season ?? -1
+            if leftSeason != rightSeason { return leftSeason < rightSeason }
+            let leftEpisode = $0.episodeNumber ?? 0
+            let rightEpisode = $1.episodeNumber ?? 0
+            if leftEpisode != rightEpisode { return leftEpisode < rightEpisode }
+            return ($0.released ?? "") < ($1.released ?? "")
+        }
+    }
+
+    /// Decodes the watched bitfield
+    /// `"{anchorVideoId}:{anchorLength}:{base64 zlib}"` into the
+    /// exact watched episode set.
+    ///
+    /// The anchor video id itself contains colons, so only the last
+    /// two components are length and payload. Example:
+    /// `tt2934286:1:5:5:<payload>` -> anchor `tt2934286:1:5`,
+    /// anchorLength 5 (the video list had 5 entries when written,
+    /// and the anchor was the last of them).
+    ///
+    /// Bit i (byte i/8, bit i%8, LSB first) corresponds to position
+    /// i in the sorted video list at write time. If the list has
+    /// since grown/shrunk, stremio-core re-anchors: the anchor's
+    /// current index `a` gives `offset = anchorLength - a - 1`, and
+    /// current position i reads old bit `i + offset`.
+    ///
+    /// Specials (season 0) occupy bit positions but map to no
+    /// absolute episode, so they never shift regular numbering.
+    /// Without a video list (kitsu/mal/anilist), bit i is episode
+    /// i+1 of that entry.
+    static func bitfieldEpisodeSet(
+        _ watched: String?,
+        videos: [CinemetaVideo],
+        seasons: [SeasonInfo] = []
+    ) -> Set<Int> {
+        guard let bits = decodeBitfield(watched) else { return [] }
+        let ordered = sortedVideos(videos)
+
+        guard !ordered.isEmpty else {
+            var result: Set<Int> = []
+            for index in 0..<bits.anchorLength where bits.isSet(index) {
+                result.insert(index + 1)
+            }
+            return result
+        }
+
+        var offset = 0
+        if let anchorIndex = ordered.firstIndex(where: { $0.id == bits.anchorVideoId }) {
+            offset = bits.anchorLength - anchorIndex - 1
+        }
+
+        var result: Set<Int> = []
+        for (index, video) in ordered.enumerated() {
+            let bitIndex = index + offset
+            guard bitIndex >= 0, bits.isSet(bitIndex) else { continue }
+            let season = video.season ?? 1
+            guard season > 0, let episode = video.episodeNumber, episode > 0 else {
+                continue
+            }
+            if let absolute = absoluteEpisode(
+                season: season,
+                episode: episode,
+                videos: videos,
+                seasons: seasons
+            ) {
+                result.insert(absolute)
+            }
+        }
+        return result
+    }
+
+    struct DecodedBitfield {
+        var anchorVideoId: String
+        var anchorLength: Int
+        var bytes: [UInt8]
+
+        func isSet(_ index: Int) -> Bool {
+            guard index >= 0 else { return false }
+            let byteIndex = index / 8
+            guard byteIndex < bytes.count else { return false }
+            return bytes[byteIndex] & (1 << UInt8(index % 8)) != 0
+        }
+    }
+
+    static func decodeBitfield(_ watched: String?) -> DecodedBitfield? {
         guard let watched, !watched.isEmpty else { return nil }
         let parts = watched.split(separator: ":", omittingEmptySubsequences: false)
-        guard parts.count >= 3 else { return nil }
+        guard parts.count >= 3,
+              let anchorLength = Int(parts[parts.count - 2]),
+              anchorLength > 0,
+              let compressed = Data(base64Encoded: String(parts[parts.count - 1])),
+              let decompressed = zlibDecompress(compressed)
+        else {
+            return nil
+        }
+        let anchor = parts.dropLast(2).joined(separator: ":")
+        return DecodedBitfield(
+            anchorVideoId: anchor,
+            anchorLength: anchorLength,
+            bytes: [UInt8](decompressed)
+        )
+    }
 
-        let payload = String(parts[parts.count - 1])
-        let anchorLength = Int(parts[parts.count - 2])
-
-        guard let compressed = Data(base64Encoded: payload) else { return nil }
-        guard let decompressed = zlibDecompress(compressed) else { return nil }
-
-        var count = decompressed.reduce(0) { $0 + $1.nonzeroBitCount }
-        if let anchorLength, anchorLength > 0 {
-            count = min(count, anchorLength)
+    /// Count of set bits in the watched bitfield (legacy helper).
+    static func watchedBitCount(_ watched: String?) -> Int? {
+        guard let bits = decodeBitfield(watched) else { return nil }
+        var count = 0
+        for index in 0..<bits.anchorLength where bits.isSet(index) {
+            count += 1
         }
         return count
     }
 
-    /// Cumulative episode count implied by a video_id like
-    /// "tt1234567:2:5" (season 2, episode 5), using the Cinemeta
-    /// episode list when available.
+    /// Cumulative count implied by a video_id, kept for callers
+    /// that need a position rather than a set. Now provider-aware:
+    /// `kitsu:1234:5` is episode 5, not season 1234.
     static func cumulativeCount(videoId: String?, videos: [CinemetaVideo]) -> Int? {
-        guard let videoId, !videoId.isEmpty else { return nil }
-
-        let regular = videos
-            .filter { ($0.season ?? 1) > 0 }
-            .sorted {
-                let leftSeason = $0.season ?? 1
-                let rightSeason = $1.season ?? 1
-                if leftSeason != rightSeason { return leftSeason < rightSeason }
-                return ($0.episodeNumber ?? 0) < ($1.episodeNumber ?? 0)
-            }
-
-        if let index = regular.firstIndex(where: { $0.id == videoId }) {
-            return index + 1
+        guard let parsed = parseVideoId(videoId) else { return nil }
+        switch parsed {
+        case .movie:
+            return 1
+        case .episode(_, _, let season, let episode):
+            return absoluteEpisode(season: season, episode: episode, videos: videos, seasons: [])
         }
-
-        let parts = videoId.split(separator: ":")
-        guard parts.count >= 3,
-              let season = Int(parts[parts.count - 2]),
-              let episode = Int(parts[parts.count - 1]),
-              season > 0, episode > 0 else {
-            return nil
-        }
-
-        if !regular.isEmpty {
-            let earlierSeasons = regular.filter { ($0.season ?? 1) < season }.count
-            let inSeason = regular.filter {
-                ($0.season ?? 1) == season && ($0.episodeNumber ?? 0) <= episode
-            }.count
-            if earlierSeasons + inSeason > 0 {
-                return earlierSeasons + inSeason
-            }
-        }
-        // Without an episode list we can only trust a first-season position.
-        return season == 1 ? episode : nil
     }
 
     /// Zlib decompression with a bounded output buffer (1 MB).

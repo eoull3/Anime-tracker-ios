@@ -215,6 +215,13 @@ struct MyListView: View {
 
                     syncStatusCard
 
+                    if let recovery = store.dataRecoveryMessage {
+                        Label(recovery, systemImage: "externaldrive.badge.checkmark")
+                            .font(.footnote)
+                            .foregroundColor(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
                     filterChips
                 }
                 .padding(.vertical, 6)
@@ -454,9 +461,7 @@ private struct ContinueCard: View {
     @EnvironmentObject private var store: Store
     let entry: AnimeEntry
 
-    private var isFinished: Bool {
-        entry.totalEpisodes > 0 && entry.watchedEpisodes >= entry.totalEpisodes
-    }
+    private var isFinished: Bool { entry.isFinished }
 
     var body: some View {
         ZStack {
@@ -480,7 +485,7 @@ private struct ContinueCard: View {
                             .font(.subheadline)
                             .foregroundColor(.green)
                     } else {
-                        Text("الحلقة التالية: \(entry.watchedEpisodes + 1)")
+                        Text("الحلقة التالية: \(entry.nextEpisodeToWatch ?? 0)")
                             .font(.subheadline.weight(.semibold))
                             .foregroundColor(.purple)
                         Text(nextEpisodeStatus)
@@ -501,10 +506,15 @@ private struct ContinueCard: View {
                             .foregroundColor(.secondary)
                     }
 
+                    if let reason = store.incrementBlockReason(for: entry) {
+                        Text(reason)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                     Button {
                         store.incrementEpisode(entry)
                     } label: {
-                        Label("شاهدت حلقة", systemImage: "checkmark")
+                        Label("شاهدت حلقة ✓", systemImage: "checkmark")
                             .font(.subheadline.bold())
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
@@ -513,7 +523,7 @@ private struct ContinueCard: View {
                             .cornerRadius(12)
                     }
                     .buttonStyle(.plain)
-                    .disabled(isFinished)
+                    .disabled(store.incrementBlockReason(for: entry) != nil)
                     .accessibilityLabel("تسجيل مشاهدة الحلقة التالية")
                 }
             }
@@ -528,7 +538,7 @@ extension ContinueCard {
     /// Whether the next episode is out yet, from TMDB air dates when
     /// known, otherwise from the episode count.
     var nextEpisodeStatus: String {
-        let next = entry.watchedEpisodes + 1
+        let next = entry.nextEpisodeToWatch ?? entry.watchedEpisodes + 1
         if let airDate = entry.nextEpisodeAirDate {
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "ar_SA")
@@ -543,7 +553,7 @@ extension ContinueCard {
                 ? "الحلقة \(next) نازلة وجاهزة."
                 : "بانتظار حلقات جديدة."
         }
-        return "آخر حلقة شاهدتها: \(entry.watchedEpisodes)."
+        return "آخر حلقة شاهدتها: \(entry.lastWatchedEpisode ?? 0). العدد الكلي غير معروف، فزر المشاهدة مفتوح."
     }
 }
 
@@ -602,7 +612,7 @@ private struct StaleCard: View {
 
     private var staleText: String {
         if let days = entry.daysSinceLastWatched {
-            return "ما شاهدته من \(days) يوم، ووقفت عند الحلقة \(entry.watchedEpisodes)."
+            return "ما شاهدته من \(days) يوم، والحلقة الجاية \(entry.nextEpisodeToWatch ?? 0)."
         }
         return "توقفت عن متابعته من فترة."
     }

@@ -5,6 +5,14 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab = 0
 
+    private var colorScheme: ColorScheme? {
+        switch store.appearanceMode {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
+
     var body: some View {
         // Anitr is a tracker first: "قائمتي" (continue watching) is
         // the home tab, Discover is secondary, and stats/friends
@@ -35,8 +43,8 @@ struct ContentView: View {
                 .tag(3)
         }
         .tint(.purple)
-        .preferredColorScheme(.dark)
-        .environment(\.layoutDirection, .rightToLeft)
+        .preferredColorScheme(colorScheme)
+        .environment(\.layoutDirection, store.interfaceDirection == "ltr" ? .leftToRight : .rightToLeft)
         .onAppear {
             store.syncStremioIfConnected()
             Task {
@@ -44,7 +52,9 @@ struct ContentView: View {
                 // Rebuilds notifications, which also resets the
                 // day-6 signing-renewal reminder.
                 await store.refreshNotifications()
-                await store.refreshNextEpisodeInfo()
+                if !store.stremioConnected {
+                    await store.refreshNextEpisodeInfo()
+                }
             }
         }
         .onChange(of: scenePhase) { phase in

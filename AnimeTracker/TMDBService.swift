@@ -131,36 +131,61 @@ struct TMDBService {
         return filtered
     }
 
-    /// Full details for one show. If the Arabic overview is empty,
-    /// the English overview/title are merged in.
+    /// Full details for one show, including the season breakdown.
+    /// Cached (memory + disk, 3-day TTL) because sync and
+    /// next-episode refresh ask for the same shows repeatedly.
+    /// The English name is always merged in for AniList/MAL
+    /// matching, and an empty Arabic overview falls back to English.
     func details(apiKey: String, id: Int) async throws -> TMDBDetails {
+        let cacheKey = "tmdb:details:\(id)"
+        if let cached = await MetadataCache.shared.data(forKey: cacheKey),
+           let decoded = try? JSONDecoder().decode(TMDBDetails.self, from: cached) {
+            return decoded
+        }
         var details: TMDBDetails = try await fetch(
             path: "/3/tv/\(id)",
             apiKey: apiKey,
             queryItems: [URLQueryItem(name: "language", value: "ar-SA")]
         )
-        let overviewEmpty = (details.overview ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let nameEmpty = (details.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if overviewEmpty || nameEmpty {
-            if let english: TMDBDetails = try? await fetch(
-                path: "/3/tv/\(id)",
-                apiKey: apiKey,
-                queryItems: [URLQueryItem(name: "language", value: "en-US")]
-            ) {
-                if overviewEmpty { details.overview = english.overview }
-                if nameEmpty { details.name = english.name }
-                if details.posterPath == nil { details.posterPath = english.posterPath }
-                if details.nextEpisodeToAir == nil { details.nextEpisodeToAir = english.nextEpisodeToAir }
-                if details.lastEpisodeToAir == nil { details.lastEpisodeToAir = english.lastEpisodeToAir }
-                if details.episodeRunTime == nil { details.episodeRunTime = english.episodeRunTime }
+        let needsEnglish = (details.overview ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || (details.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if needsEnglish,
+           let english: TMDBDetails = try? await fetch(
+            path: "/3/tv/\(id)",
+            apiKey: apiKey,
+            queryItems: [URLQueryItem(name: "language", value: "en-US")]
+        ) {
+            details.englishName = english.title ?? english.name
+            if (details.overview ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                details.overview = english.overview
             }
+            if (details.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                details.name = english.name
+            }
+            if details.posterPath == nil { details.posterPath = english.posterPath }
+            if details.nextEpisodeToAir == nil { details.nextEpisodeToAir = english.nextEpisodeToAir }
+            if details.lastEpisodeToAir == nil { details.lastEpisodeToAir = english.lastEpisodeToAir }
+            if details.episodeRunTime == nil { details.episodeRunTime = english.episodeRunTime }
+            if details.seasons == nil { details.seasons = english.seasons }
+        }
+        if let encoded = try? JSONEncoder().encode(details) {
+            await MetadataCache.shared.store(encoded, forKey: cacheKey, ttl: 3 * 24 * 60 * 60)
         }
         return details
     }
 
-    /// Look up a show by its IMDb id (e.g. "tt1234567").
-    /// Returns the first TV result, if any.
-    func findByIMDb(apiKey: String, imdbId: String) async throws -> TMDBShow? {
+    /// Look up a show or movie by its IMDb id (e.g. "tt1234567").
+    /// Cached for 7 days; "not found" is cached for 1 day.
+    func findByIMDb(apiKey: String, imdbId: String) async throws -> TMDBFindResponse {
+        let cacheKey = "tmdb:find:\(imdbId)"
+        if let cached = await MetadataCache.shared.data(forKey: cacheKey) {
+            if cached.isEmpty {
+                return TMDBFindResponse(tvResults: [], movieResults: [])
+            }
+            if let decoded = try? JSONDecoder().decode(TMDBFindResponse.self, from: cached) {
+                return decoded
+            }
+        }
         let response: TMDBFindResponse = try await fetch(
             path: "/3/find/\(imdbId)",
             apiKey: apiKey,
@@ -169,7 +194,43 @@ struct TMDBService {
                 URLQueryItem(name: "language", value: "ar-SA")
             ]
         )
-        return response.tvResults.first
+        if response.tvResults.isEmpty && (response.movieResults ?? []).isEmpty {
+            await MetadataCache.shared.storeMissing(forKey: cacheKey, ttl: 24 * 60 * 60)
+        } else if let encoded = try? JSONEncoder().encode(response) {
+            await MetadataCache.shared.store(encoded, forKey: cacheKey, ttl: 7 * 24 * 60 * 60)
+        }
+        return response
+    }
+
+    /// Movie details (runtime/genres) for anime films, cached.
+    func movieDetails(apiKey: String, id: Int) async throws -> TMDBDetails {
+        let cacheKey = "tmdb:movie:\(id)"
+        if let cached = await MetadataCache.shared.data(forKey: cacheKey),
+           let decoded = try? JSONDecoder().decode(TMDBDetails.self, from: cached) {
+            return decoded
+        }
+        var details: TMDBDetails = try await fetch(
+            path: "/3/movie/\(id)",
+            apiKey: apiKey,
+            queryItems: [URLQueryItem(name: "language", value: "ar-SA")]
+        )
+        let needsEnglish = (details.overview ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || (details.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if needsEnglish,
+           let english: TMDBDetails = try? await fetch(
+            path: "/3/movie/\(id)",
+            apiKey: apiKey,
+            queryItems: [URLQueryItem(name: "language", value: "en-US")]
+        ) {
+            details.englishName = english.title ?? english.name
+            if (details.overview ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                details.overview = english.overview
+            }
+        }
+        if let encoded = try? JSONEncoder().encode(details) {
+            await MetadataCache.shared.store(encoded, forKey: cacheKey, ttl: 7 * 24 * 60 * 60)
+        }
+        return details
     }
 
     // MARK: - Networking
@@ -178,14 +239,22 @@ struct TMDBService {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw TMDBError.missingKey }
 
+        // A long token with dots is a v4 Read Access Token: send it
+        // as Authorization Bearer. A short key is the v3 api_key.
+        let isBearerToken = key.count > 40 || key.contains(".")
         var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
-        components?.queryItems = [URLQueryItem(name: "api_key", value: key)] + queryItems
+        components?.queryItems = isBearerToken
+            ? queryItems
+            : [URLQueryItem(name: "api_key", value: key)] + queryItems
         guard let url = components?.url else {
             throw TMDBError.network("رابط غير صالح")
         }
 
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if isBearerToken {
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
 
         let data: Data
         let response: URLResponse

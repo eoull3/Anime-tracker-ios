@@ -35,7 +35,7 @@ enum NotificationService {
 
     /// Rebuilds all pending Anitr notifications from the current list.
     /// Does nothing when notifications are not authorized.
-    static func refresh(entries: [AnimeEntry]) async {
+    static func refresh(entries: [AnimeEntry], staleDays: Int = 14) async {
         guard await isAuthorized() else { return }
 
         let center = UNUserNotificationCenter.current()
@@ -55,7 +55,7 @@ enum NotificationService {
             if let next = nextEpisodeRequest(for: entry, now: now, calendar: calendar) {
                 scheduled.append(next)
             }
-            if let stale = staleRequest(for: entry, now: now, calendar: calendar) {
+            if let stale = staleRequest(for: entry, now: now, calendar: calendar, staleDays: staleDays) {
                 scheduled.append(stale)
             }
         }
@@ -74,9 +74,10 @@ enum NotificationService {
     // MARK: - Requests
 
     /// New-episode alert for a watching/planned entry whose next
-    /// episode has a future air date. A date-only value (local
-    /// midnight, as parsed from TMDB) fires at 9:00 local on that day;
-    /// a value that already carries a time fires at that time.
+    /// episode has a future air date. Air dates are usually
+    /// date-only, so the alert fires at 20:00 local on the air day
+    /// (or next morning 9:00 if that moment already passed today),
+    /// with honest "probably out" wording.
     private static func nextEpisodeRequest(
         for entry: AnimeEntry,
         now: Date,
@@ -85,25 +86,26 @@ enum NotificationService {
         guard entry.status == .watching || entry.status == .plan,
               let airDate = entry.nextEpisodeAirDate else { return nil }
 
-        let time = calendar.dateComponents([.hour, .minute, .second], from: airDate)
-        let hasTime = (time.hour ?? 0) != 0 || (time.minute ?? 0) != 0 || (time.second ?? 0) != 0
-        let fireDate: Date
-        if hasTime {
-            fireDate = airDate
-        } else {
-            guard let morning = calendar.date(
-                bySettingHour: 9, minute: 0, second: 0, of: airDate
-            ) else { return nil }
+        guard var fireDate = calendar.date(
+            bySettingHour: 20, minute: 0, second: 0, of: airDate
+        ) else { return nil }
+        if fireDate <= now {
+            // Air day already over (or evening passed): tomorrow 9:00,
+            // but only if the air date is today/yesterday, not stale.
+            guard airDate > calendar.date(byAdding: .day, value: -2, to: now) ?? now,
+                  let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
+                  let morning = calendar.date(
+                      bySettingHour: 9, minute: 0, second: 0, of: tomorrow
+                  ) else { return nil }
             fireDate = morning
         }
-        guard fireDate > now else { return nil }
 
         let content = UNMutableNotificationContent()
         content.title = "حلقة جديدة من \(entry.title)"
         if let number = entry.nextEpisodeNumber {
-            content.body = "الحلقة \(number) من «\(entry.title)» تُعرض اليوم."
+            content.body = "الحلقة \(number) من «\(entry.title)» نزلت غالبًا. يلا شوفها!"
         } else {
-            content.body = "حلقة جديدة من «\(entry.title)» تُعرض اليوم."
+            content.body = "حلقة جديدة من «\(entry.title)» نزلت غالبًا. يلا شوفها!"
         }
         content.sound = .default
         content.userInfo = ["entryId": entry.id.uuidString]
@@ -122,11 +124,13 @@ enum NotificationService {
     private static func staleRequest(
         for entry: AnimeEntry,
         now: Date,
-        calendar: Calendar
+        calendar: Calendar,
+        staleDays: Int
     ) -> (fireDate: Date, request: UNNotificationRequest)? {
-        guard entry.status == .watching,
+        guard staleDays > 0,
+              entry.status == .watching,
               let lastActivity = entry.lastActivityDate,
-              let dueDay = calendar.date(byAdding: .day, value: 14, to: lastActivity),
+              let dueDay = calendar.date(byAdding: .day, value: staleDays, to: lastActivity),
               var fireDate = calendar.date(
                   bySettingHour: 19, minute: 0, second: 0, of: dueDay
               ) else { return nil }

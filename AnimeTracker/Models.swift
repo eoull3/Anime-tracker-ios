@@ -34,6 +34,48 @@ enum WatchStatus: String, Codable, CaseIterable, Identifiable, Equatable {
 
 // MARK: - Library entry
 
+/// One TMDB season's episode range, used to split absolute progress
+/// across the per-season entries AniList/MyAnimeList expect.
+struct SeasonInfo: Codable, Equatable, Identifiable {
+    var seasonNumber: Int
+    var episodeCount: Int
+    var name: String?
+    var airDate: String?
+
+    var id: Int { seasonNumber }
+    var airYear: Int? {
+        guard let airDate, airDate.count >= 4 else { return nil }
+        return Int(airDate.prefix(4))
+    }
+}
+
+/// Cached AniList/MyAnimeList ids for one external season segment.
+/// `segmentIndex` is the position in the external sequel chain
+/// (0 = first season/cour), which may not equal the TMDB season
+/// number when cours are split or merged.
+struct ExternalSeasonMapping: Codable, Equatable, Identifiable {
+    var segmentIndex: Int
+    var anilistId: Int?
+    var malId: Int?
+    var episodeCount: Int?
+
+    var id: Int { segmentIndex }
+}
+
+/// A Stremio library item that could not be matched/imported, kept
+/// so sync never skips anything silently.
+struct UnmatchedStremioItem: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var type: String
+    var reason: String
+    var posterPath: String?
+    var lastSeen: Date
+    var watchedEpisodes: Int?
+    var lastWatched: Date?
+}
+
+
 struct AnimeEntry: Codable, Identifiable, Equatable {
     var id: UUID
     var tmdbId: Int?
@@ -61,6 +103,36 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     var lastEpisodeAirDate: Date?
     var episodeRuntimeMinutes: Int?
     var reminderSnoozedUntil: Date?
+    // MARK: Anitr 2.3 fields (all optional for backward-compatible JSON)
+    /// Exact watched episode numbers (absolute numbering), sorted.
+    /// Nil in pre-2.3 data: migrated to 1...watchedEpisodes on load.
+    var watchedEpisodeNumbers: [Int]?
+    /// True when the user set `status` by hand; sync must not
+    /// overwrite it (except genuine completion of every episode).
+    var statusManuallySet: Bool?
+    /// Exact episode set last observed from Stremio. Sync applies
+    /// only episodes that are new relative to this baseline, so a
+    /// manual correction downwards is never undone by re-syncing
+    /// the same Stremio state.
+    var lastSyncedStremioEpisodeNumbers: [Int]?
+    /// Fingerprint of the Stremio state last processed, used to
+    /// skip unchanged items without metadata requests.
+    var lastStremioFingerprint: String?
+    /// TMDB season breakdown (season 0 specials excluded).
+    var seasons: [SeasonInfo]?
+    /// Cached per-season AniList/MAL ids from chain resolution.
+    var externalSeasonMappings: [ExternalSeasonMapping]?
+    /// "series" or "movie" when known (anime films are one episode).
+    var mediaKind: String?
+    var firstAirYear: Int?
+    var englishTitle: String?
+    /// True after the user corrected the TMDB match by hand; sync
+    /// then updates progress only, never identity metadata.
+    var matchManuallyCorrected: Bool?
+    /// Fingerprints of the last successful AniList/MAL upload, so
+    /// unchanged entries are skipped next time.
+    var lastAniListUploadFingerprint: String?
+    var lastMALUploadFingerprint: String?
 
     init(
         id: UUID = UUID(),
@@ -86,7 +158,19 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         lastEpisodeNumber: Int? = nil,
         lastEpisodeAirDate: Date? = nil,
         episodeRuntimeMinutes: Int? = nil,
-        reminderSnoozedUntil: Date? = nil
+        reminderSnoozedUntil: Date? = nil,
+        watchedEpisodeNumbers: [Int]? = nil,
+        statusManuallySet: Bool? = nil,
+        lastSyncedStremioEpisodeNumbers: [Int]? = nil,
+        lastStremioFingerprint: String? = nil,
+        seasons: [SeasonInfo]? = nil,
+        externalSeasonMappings: [ExternalSeasonMapping]? = nil,
+        mediaKind: String? = nil,
+        firstAirYear: Int? = nil,
+        englishTitle: String? = nil,
+        matchManuallyCorrected: Bool? = nil,
+        lastAniListUploadFingerprint: String? = nil,
+        lastMALUploadFingerprint: String? = nil
     ) {
         self.id = id
         self.tmdbId = tmdbId
@@ -112,6 +196,116 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         self.lastEpisodeAirDate = lastEpisodeAirDate
         self.episodeRuntimeMinutes = episodeRuntimeMinutes
         self.reminderSnoozedUntil = reminderSnoozedUntil
+        self.watchedEpisodeNumbers = watchedEpisodeNumbers
+        self.statusManuallySet = statusManuallySet
+        self.lastSyncedStremioEpisodeNumbers = lastSyncedStremioEpisodeNumbers
+        self.lastStremioFingerprint = lastStremioFingerprint
+        self.seasons = seasons
+        self.externalSeasonMappings = externalSeasonMappings
+        self.mediaKind = mediaKind
+        self.firstAirYear = firstAirYear
+        self.englishTitle = englishTitle
+        self.matchManuallyCorrected = matchManuallyCorrected
+        self.lastAniListUploadFingerprint = lastAniListUploadFingerprint
+        self.lastMALUploadFingerprint = lastMALUploadFingerprint
+        normalizeProgress()
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, tmdbId, imdbId, stremioId, title, originalTitle
+        case posterPath, overview, totalEpisodes, watchedEpisodes
+        case status, rating, favorite, notes, genres, lastWatched
+        case anilistId, malId, nextEpisodeNumber, nextEpisodeAirDate
+        case lastEpisodeNumber, lastEpisodeAirDate
+        case episodeRuntimeMinutes, reminderSnoozedUntil
+        case watchedEpisodeNumbers, statusManuallySet
+        case lastSyncedStremioEpisodeNumbers, lastStremioFingerprint
+        case seasons, externalSeasonMappings, mediaKind
+        case firstAirYear, englishTitle, matchManuallyCorrected
+        case lastAniListUploadFingerprint, lastMALUploadFingerprint
+    }
+
+    /// Tolerant decoding: every field falls back to a safe default
+    /// and unknown statuses become `.plan`, so one new/renamed field
+    /// in a future version can never make the whole list unreadable.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        tmdbId = try container.decodeIfPresent(Int.self, forKey: .tmdbId)
+        imdbId = try container.decodeIfPresent(String.self, forKey: .imdbId)
+        stremioId = try container.decodeIfPresent(String.self, forKey: .stremioId)
+        title = try container.decodeIfPresent(String.self, forKey: .title) ?? "بدون عنوان"
+        originalTitle = try container.decodeIfPresent(String.self, forKey: .originalTitle) ?? ""
+        posterPath = try container.decodeIfPresent(String.self, forKey: .posterPath)
+        overview = try container.decodeIfPresent(String.self, forKey: .overview) ?? ""
+        totalEpisodes = max(0, try container.decodeIfPresent(Int.self, forKey: .totalEpisodes) ?? 0)
+        watchedEpisodes = max(0, try container.decodeIfPresent(Int.self, forKey: .watchedEpisodes) ?? 0)
+        let rawStatus = try container.decodeIfPresent(String.self, forKey: .status)
+        status = rawStatus.flatMap(WatchStatus.init(rawValue:)) ?? .plan
+        rating = min(10, max(0, try container.decodeIfPresent(Double.self, forKey: .rating) ?? 0))
+        favorite = try container.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
+        notes = try container.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        genres = try container.decodeIfPresent([String].self, forKey: .genres) ?? []
+        lastWatched = try container.decodeIfPresent(Date.self, forKey: .lastWatched)
+        anilistId = try container.decodeIfPresent(Int.self, forKey: .anilistId)
+        malId = try container.decodeIfPresent(Int.self, forKey: .malId)
+        nextEpisodeNumber = try container.decodeIfPresent(Int.self, forKey: .nextEpisodeNumber)
+        nextEpisodeAirDate = try container.decodeIfPresent(Date.self, forKey: .nextEpisodeAirDate)
+        lastEpisodeNumber = try container.decodeIfPresent(Int.self, forKey: .lastEpisodeNumber)
+        lastEpisodeAirDate = try container.decodeIfPresent(Date.self, forKey: .lastEpisodeAirDate)
+        episodeRuntimeMinutes = try container.decodeIfPresent(Int.self, forKey: .episodeRuntimeMinutes)
+        reminderSnoozedUntil = try container.decodeIfPresent(Date.self, forKey: .reminderSnoozedUntil)
+        watchedEpisodeNumbers = try container.decodeIfPresent([Int].self, forKey: .watchedEpisodeNumbers)
+        statusManuallySet = try container.decodeIfPresent(Bool.self, forKey: .statusManuallySet)
+        lastSyncedStremioEpisodeNumbers = try container.decodeIfPresent(
+            [Int].self, forKey: .lastSyncedStremioEpisodeNumbers)
+        lastStremioFingerprint = try container.decodeIfPresent(String.self, forKey: .lastStremioFingerprint)
+        seasons = try container.decodeIfPresent([SeasonInfo].self, forKey: .seasons)
+        externalSeasonMappings = try container.decodeIfPresent(
+            [ExternalSeasonMapping].self, forKey: .externalSeasonMappings)
+        mediaKind = try container.decodeIfPresent(String.self, forKey: .mediaKind)
+        firstAirYear = try container.decodeIfPresent(Int.self, forKey: .firstAirYear)
+        englishTitle = try container.decodeIfPresent(String.self, forKey: .englishTitle)
+        matchManuallyCorrected = try container.decodeIfPresent(Bool.self, forKey: .matchManuallyCorrected)
+        lastAniListUploadFingerprint = try container.decodeIfPresent(String.self, forKey: .lastAniListUploadFingerprint)
+        lastMALUploadFingerprint = try container.decodeIfPresent(String.self, forKey: .lastMALUploadFingerprint)
+        normalizeProgress()
+    }
+
+    /// The exact watched set. Pre-2.3 entries (nil numbers) migrate
+    /// to 1...watchedEpisodes, the only assumption the old
+    /// single-number progress allows.
+    var watchedSet: Set<Int> {
+        if let watchedEpisodeNumbers {
+            return Set(watchedEpisodeNumbers.filter { $0 > 0 })
+        }
+        return watchedEpisodes > 0 ? Set(1...watchedEpisodes) : []
+    }
+
+    var isMovie: Bool { mediaKind == "movie" }
+
+    /// Highest watched episode number, if any.
+    var lastWatchedEpisode: Int? { watchedSet.max() }
+
+    /// Keeps `watchedEpisodeNumbers` sorted/unique/in-range and
+    /// `watchedEpisodes` equal to its count. Call after any direct
+    /// mutation of progress fields.
+    mutating func normalizeProgress() {
+        totalEpisodes = max(0, totalEpisodes)
+        var set = watchedSet
+        if totalEpisodes > 0 {
+            set = set.filter { $0 <= totalEpisodes }
+        }
+        watchedEpisodeNumbers = set.sorted()
+        watchedEpisodes = set.count
+        if let baseline = lastSyncedStremioEpisodeNumbers {
+            lastSyncedStremioEpisodeNumbers = Array(Set(baseline.filter { $0 > 0 })).sorted()
+        }
+    }
+
+    mutating func setWatchedSet(_ set: Set<Int>) {
+        watchedEpisodeNumbers = Array(set)
+        normalizeProgress()
     }
 
     /// `posterPath` may be a TMDB path ("/abc.jpg") or a full URL
@@ -131,14 +325,26 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     }
 
     /// True when marked completed, or every known episode is watched.
+    /// With per-episode progress, watching {1,2,5} of 5 is not
+    /// finished: episodes 3 and 4 are still missing.
     var isFinished: Bool {
-        status == .completed
-            || (totalEpisodes > 0 && watchedEpisodes >= totalEpisodes)
+        if status == .completed { return true }
+        guard totalEpisodes > 0 else { return false }
+        return (1...totalEpisodes).allSatisfy { watchedSet.contains($0) }
     }
 
-    /// The next episode to watch (watched + 1), or nil once finished.
+    /// Smallest episode number not watched yet (the gap-aware
+    /// "next episode"), or nil when every known episode is watched.
     var nextEpisodeToWatch: Int? {
-        isFinished ? nil : watchedEpisodes + 1
+        if status == .completed { return nil }
+        var episode = 1
+        while watchedSet.contains(episode) {
+            episode += 1
+        }
+        if totalEpisodes > 0, episode > totalEpisodes {
+            return nil
+        }
+        return episode
     }
 
     /// Most recent activity: last watch or a snoozed stale reminder,
@@ -158,10 +364,12 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
 
     /// Watching, with no activity for 14+ days. An entry that was
     /// never watched (no `lastWatched`) is not stale.
-    var isStale: Bool {
-        guard status == .watching, lastWatched != nil,
+    var isStale: Bool { isStale(afterDays: 14) }
+
+    func isStale(afterDays days: Int) -> Bool {
+        guard days > 0, status == .watching, lastWatched != nil,
               let lastActivityDate else { return false }
-        return Date().timeIntervalSince(lastActivityDate) >= 14 * 24 * 60 * 60
+        return Date().timeIntervalSince(lastActivityDate) >= Double(days) * 24 * 60 * 60
     }
 
     /// Whole calendar days since the last watch, or nil if never watched.
@@ -204,6 +412,10 @@ struct WatchEvent: Codable, Identifiable, Equatable {
     var date: Date
     var source: WatchSource
     var durationMinutes: Int?
+    /// Imported historical progress (first sync / friend import):
+    /// excluded from week/streak/hours statistics so importing a
+    /// library does not inflate current activity.
+    var isHistorical: Bool?
 
     init(
         id: UUID = UUID(),
@@ -211,7 +423,8 @@ struct WatchEvent: Codable, Identifiable, Equatable {
         episode: Int,
         date: Date = Date(),
         source: WatchSource = .manual,
-        durationMinutes: Int? = nil
+        durationMinutes: Int? = nil,
+        isHistorical: Bool? = nil
     ) {
         self.id = id
         self.entryId = entryId
@@ -219,6 +432,23 @@ struct WatchEvent: Codable, Identifiable, Equatable {
         self.date = date
         self.source = source
         self.durationMinutes = durationMinutes
+        self.isHistorical = isHistorical
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, entryId, episode, date, source, durationMinutes, isHistorical
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        entryId = try container.decode(UUID.self, forKey: .entryId)
+        episode = try container.decode(Int.self, forKey: .episode)
+        date = try container.decodeIfPresent(Date.self, forKey: .date) ?? Date()
+        let rawSource = try container.decodeIfPresent(String.self, forKey: .source)
+        source = rawSource.flatMap(WatchSource.init(rawValue:)) ?? .manual
+        durationMinutes = try container.decodeIfPresent(Int.self, forKey: .durationMinutes)
+        isHistorical = try container.decodeIfPresent(Bool.self, forKey: .isHistorical)
     }
 }
 
@@ -227,11 +457,13 @@ struct SharedListExport: Codable {
     var version: Int
     var exportedAt: Date
     var entries: [AnimeEntry]
+    var ownerName: String?
 
-    init(version: Int = 1, exportedAt: Date = Date(), entries: [AnimeEntry]) {
+    init(version: Int = 1, exportedAt: Date = Date(), entries: [AnimeEntry], ownerName: String? = nil) {
         self.version = version
         self.exportedAt = exportedAt
         self.entries = entries
+        self.ownerName = ownerName
     }
 }
 
@@ -326,7 +558,7 @@ struct TMDBListResponse: Decodable {
     }
 }
 
-struct TMDBShow: Decodable, Identifiable, Equatable {
+struct TMDBShow: Codable, Identifiable, Equatable {
     var id: Int
     var name: String?
     var originalName: String?
@@ -369,12 +601,12 @@ struct TMDBShow: Decodable, Identifiable, Equatable {
     }
 }
 
-struct TMDBGenre: Decodable, Equatable {
+struct TMDBGenre: Codable, Equatable {
     var id: Int
     var name: String
 }
 
-struct TMDBDetails: Decodable, Identifiable, Equatable {
+struct TMDBDetails: Codable, Identifiable, Equatable {
     var id: Int
     var name: String?
     var originalName: String?
@@ -390,6 +622,15 @@ struct TMDBDetails: Decodable, Identifiable, Equatable {
     var nextEpisodeToAir: TMDBEpisode?
     var lastEpisodeToAir: TMDBEpisode?
     var episodeRunTime: [Int]?
+    var seasons: [TMDBSeason]?
+    var runtime: Int?
+    /// English name merged in by TMDBService for AniList/MAL
+    /// matching; not part of the TMDB payload itself.
+    var englishName: String?
+    /// Movie payloads use title/original_title/release_date.
+    var title: String?
+    var originalTitle: String?
+    var releaseDate: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -407,16 +648,59 @@ struct TMDBDetails: Decodable, Identifiable, Equatable {
         case nextEpisodeToAir = "next_episode_to_air"
         case lastEpisodeToAir = "last_episode_to_air"
         case episodeRunTime = "episode_run_time"
+        case seasons
+        case runtime
+        case englishName = "english_name"
+        case title
+        case originalTitle = "original_title"
+        case releaseDate = "release_date"
+    }
+
+    /// Season breakdown for absolute-episode mapping, specials
+    /// (season 0) excluded, empty seasons dropped.
+    var seasonInfos: [SeasonInfo] {
+        (seasons ?? [])
+            .filter { ($0.seasonNumber ?? 0) > 0 && ($0.episodeCount ?? 0) > 0 }
+            .sorted { ($0.seasonNumber ?? 0) < ($1.seasonNumber ?? 0) }
+            .map {
+                SeasonInfo(
+                    seasonNumber: $0.seasonNumber ?? 0,
+                    episodeCount: $0.episodeCount ?? 0,
+                    name: $0.name,
+                    airDate: $0.airDate
+                )
+            }
+    }
+
+    var firstAirYear: Int? {
+        let date = firstAirDate ?? releaseDate
+        guard let date, date.count >= 4 else { return nil }
+        return Int(date.prefix(4))
     }
 
     var displayTitle: String {
         if let name, !name.isEmpty { return name }
-        return originalName ?? "بدون عنوان"
+        if let title, !title.isEmpty { return title }
+        return originalName ?? originalTitle ?? "بدون عنوان"
+    }
+}
+
+struct TMDBSeason: Codable, Equatable {
+    var seasonNumber: Int?
+    var episodeCount: Int?
+    var name: String?
+    var airDate: String?
+
+    enum CodingKeys: String, CodingKey {
+        case seasonNumber = "season_number"
+        case episodeCount = "episode_count"
+        case name
+        case airDate = "air_date"
     }
 }
 
 /// TMDB's `next_episode_to_air` / `last_episode_to_air` object.
-struct TMDBEpisode: Decodable, Equatable {
+struct TMDBEpisode: Codable, Equatable {
     var episodeNumber: Int?
     var seasonNumber: Int?
     var airDate: String?
@@ -440,11 +724,45 @@ struct TMDBEpisode: Decodable, Equatable {
     }
 }
 
-struct TMDBFindResponse: Decodable {
+struct TMDBFindResponse: Codable {
     var tvResults: [TMDBShow]
+    var movieResults: [TMDBMovie]?
 
     enum CodingKeys: String, CodingKey {
         case tvResults = "tv_results"
+        case movieResults = "movie_results"
+    }
+}
+
+struct TMDBMovie: Codable, Identifiable, Equatable {
+    var id: Int
+    var title: String?
+    var originalTitle: String?
+    var originalLanguage: String?
+    var overview: String?
+    var posterPath: String?
+    var releaseDate: String?
+    var genreIds: [Int]?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case originalTitle = "original_title"
+        case originalLanguage = "original_language"
+        case overview
+        case posterPath = "poster_path"
+        case releaseDate = "release_date"
+        case genreIds = "genre_ids"
+    }
+
+    var displayTitle: String {
+        if let title, !title.isEmpty { return title }
+        return originalTitle ?? "بدون عنوان"
+    }
+
+    var releaseYear: Int? {
+        guard let releaseDate, releaseDate.count >= 4 else { return nil }
+        return Int(releaseDate.prefix(4))
     }
 }
 
@@ -538,7 +856,7 @@ struct CinemetaResponse: Decodable {
     var meta: CinemetaMeta?
 }
 
-struct CinemetaMeta: Decodable {
+struct CinemetaMeta: Codable {
     var id: String?
     var name: String?
     var type: String?
@@ -551,6 +869,8 @@ struct CinemetaMeta: Decodable {
     var releaseInfo: String?
     var imdbRating: String?
     var videos: [CinemetaVideo]?
+    var runtime: String?
+    var year: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -565,6 +885,8 @@ struct CinemetaMeta: Decodable {
         case releaseInfo
         case imdbRating
         case videos
+        case runtime
+        case year
     }
 
     init(from decoder: Decoder) throws {
@@ -581,6 +903,13 @@ struct CinemetaMeta: Decodable {
         releaseInfo = try container.decodeIfPresent(String.self, forKey: .releaseInfo)
         imdbRating = try container.decodeIfPresent(FlexibleString.self, forKey: .imdbRating)?.value
         videos = try container.decodeIfPresent([CinemetaVideo].self, forKey: .videos)
+        runtime = try container.decodeIfPresent(FlexibleString.self, forKey: .runtime)?.value
+        year = try container.decodeIfPresent(FlexibleString.self, forKey: .year)?.value
+    }
+
+    var releaseYear: Int? {
+        guard let year else { return nil }
+        return Int(year.prefix(4))
     }
 
     /// Episodes excluding specials (season 0).
@@ -596,7 +925,7 @@ struct CinemetaMeta: Decodable {
     }
 }
 
-struct CinemetaVideo: Decodable, Identifiable {
+struct CinemetaVideo: Codable, Identifiable {
     var id: String
     var title: String?
     var name: String?

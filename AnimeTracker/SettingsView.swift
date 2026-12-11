@@ -29,6 +29,8 @@ struct SettingsView: View {
                 malSection
                 anilistSection
                 notificationsSection
+                appearanceSection
+                unmatchedSection
                 backgroundSection
                 signingSection
                 aboutSection
@@ -49,7 +51,7 @@ struct SettingsView: View {
 
     private var tmdbSection: some View {
         Section {
-            SecureField("مفتاح TMDB API", text: $tmdbKeyInput)
+            SecureField("مفتاح TMDB أو Read Access Token", text: $tmdbKeyInput)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
                 .environment(\.layoutDirection, .leftToRight)
@@ -89,7 +91,7 @@ struct SettingsView: View {
         } header: {
             Text("TMDB")
         } footer: {
-            Text("يُستخدم المفتاح لاكتشاف الأنمي والبحث عنه وجلب بياناته. يُحفظ في سلسلة مفاتيح الجهاز (Keychain) ولا يغادره إلا إلى TMDB.")
+            Text("يقبل التطبيق نوعين: مفتاح API v3 القصير (يُرسل كـ api_key)، أو Read Access Token الطويل v4 (يُرسل كـ Authorization Bearer). الصق أي واحد منهما. يُحفظ في Keychain ولا يغادر الجهاز إلا إلى TMDB.")
         }
     }
 
@@ -502,6 +504,12 @@ struct SettingsView: View {
 
     private var notificationsSection: some View {
         Section {
+            Picker("تذكير «نسيت أنمي؟» بعد", selection: $store.staleReminderDays) {
+                Text("إيقاف").tag(0)
+                Text("٧ أيام").tag(7)
+                Text("١٤ يومًا").tag(14)
+                Text("٣٠ يومًا").tag(30)
+            }
             if store.notificationsAuthorized {
                 Label("التنبيهات مفعّلة", systemImage: "bell.fill")
                     .foregroundColor(.green)
@@ -527,7 +535,7 @@ struct SettingsView: View {
         } header: {
             Text("التنبيهات")
         } footer: {
-            Text("بننبّهك عند نزول حلقة جديدة للأنميات اللي تتابعها (إذا عرفنا موعدها من TMDB)، وبنذكّرك إذا وقفت عن أنمي أسبوعين: «نسيت أنمي؟»، وبنذكّرك بتجديد توقيع SideStore في اليوم السادس قبل انتهائه. كلها تنبيهات محلية من جهازك، وتُعاد جدولتها مع كل مزامنة وفتح للتطبيق.")
+            Text("بننبّهك مساء يوم نزول حلقة جديدة غالبًا (موعدها من TMDB أو Cinemeta إذا ما عندك مفتاح)، وبنذكّرك «نسيت أنمي؟» بعد المدة اللي تختارها، وبنذكّرك بتجديد توقيع SideStore في اليوم السادس. كلها تنبيهات محلية وتُعاد جدولتها مع كل مزامنة.")
         }
     }
 
@@ -591,6 +599,67 @@ struct SettingsView: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    // MARK: - Appearance
+
+    private var appearanceSection: some View {
+        Section {
+            Picker("المظهر", selection: $store.appearanceMode) {
+                Text("حسب النظام").tag("system")
+                Text("فاتح").tag("light")
+                Text("داكن").tag("dark")
+            }
+            Picker("اتجاه الواجهة", selection: $store.interfaceDirection) {
+                Text("عربي (يمين لليسار)").tag("rtl")
+                Text("يسار لليمين").tag("ltr")
+            }
+            if let recovery = store.dataRecoveryMessage {
+                Label(recovery, systemImage: "externaldrive.badge.checkmark")
+                    .font(.footnote)
+                    .foregroundColor(.orange)
+            }
+        } header: {
+            Text("المظهر")
+        }
+    }
+
+    // MARK: - Unmatched Stremio items
+
+    private var unmatchedSection: some View {
+        Section {
+            if store.unmatchedItems.isEmpty {
+                Text("ما فيه عناصر لم تُطابق. أي عنصر من Stremio ما نقدر نطابقه بيظهر هنا مع السبب بدل ما يختفي بصمت.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            } else {
+                ForEach(store.unmatchedItems) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.name)
+                            .font(.subheadline.weight(.semibold))
+                        Text("\(item.type == "movie" ? "فيلم" : "مسلسل") • \(item.reason)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        HStack {
+                            Button("إضافة يدوية كأنمي") {
+                                store.addUnmatchedManually(item)
+                            }
+                            .font(.footnote)
+                            Spacer()
+                            Button("تجاهل", role: .destructive) {
+                                store.dismissUnmatched(item)
+                            }
+                            .font(.footnote)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        } header: {
+            Text("عناصر لم تُطابق من Stremio")
+        } footer: {
+            Text("الإضافة اليدوية تنشئ العنصر في قائمتك بتقدمه الحالي، وبعدها تقدر تصحح مطابقته من صفحة الأنمي. التجاهل يخفيه نهائيًا.")
+        }
     }
 
     // MARK: - Background refresh
@@ -665,7 +734,7 @@ struct SettingsView: View {
             HStack {
                 Text("Anitr")
                 Spacer()
-                Text("الإصدار 2.2")
+                Text("الإصدار 2.3")
                     .foregroundColor(.secondary)
             }
             Text("قائمتك ومفاتيحك محفوظة على جهازك فقط.")

@@ -19,6 +19,12 @@ enum EmbeddedClientIDs {
 final class Store: ObservableObject {
     @Published private(set) var entries: [AnimeEntry] = []
     @Published private(set) var watchEvents: [WatchEvent] = []
+    /// Stremio items that could not be matched/imported, with the
+    /// reason. Shown in Settings; never skipped silently.
+    @Published private(set) var unmatchedItems: [UnmatchedStremioItem] = []
+    /// Arabic message describing a data recovery, when one happened
+    /// while loading (corrupt file quarantined / backup restored).
+    @Published var dataRecoveryMessage: String?
 
     /// User's TMDB API key. Assigning persists it to the Keychain
     /// (an empty value deletes it).
@@ -35,6 +41,7 @@ final class Store: ObservableObject {
 
     @Published private(set) var stremioConnected: Bool = false
     @Published private(set) var stremioSyncing: Bool = false
+    private var refreshingNextEpisodeInfo = false
     @Published var lastSyncMessage: String?
     @Published private(set) var lastSyncDate: Date?
 
@@ -57,6 +64,24 @@ final class Store: ObservableObject {
     }
 
     @Published private(set) var notificationsAuthorized: Bool = false
+    /// Days before the «نسيت أنمي؟» reminder (0 = off, 7/14/30).
+    @Published var staleReminderDays: Int = 14 {
+        didSet {
+            UserDefaults.standard.set(staleReminderDays, forKey: Self.staleReminderDaysKey)
+            Task { await refreshNotifications() }
+        }
+    }
+    /// "system" / "light" / "dark".
+    @Published var appearanceMode: String = "system" {
+        didSet { UserDefaults.standard.set(appearanceMode, forKey: Self.appearanceModeKey) }
+    }
+    /// "rtl" (Arabic default) / "ltr".
+    @Published var interfaceDirection: String = "rtl" {
+        didSet { UserDefaults.standard.set(interfaceDirection, forKey: Self.interfaceDirectionKey) }
+    }
+    /// Last imported friend list, restored on open.
+    @Published private(set) var savedFriendList: SharedListExport?
+
     /// Last time a background refresh ran (nil if never).
     @Published private(set) var lastBackgroundRefreshDate: Date?
 
@@ -84,6 +109,9 @@ final class Store: ObservableObject {
     private static let malClientIdKey = "malClientId"
     private static let lastSyncDateKey = "lastStremioSyncDate"
     private static let lastBackgroundRefreshDateKey = "lastBackgroundRefreshDate"
+    private static let staleReminderDaysKey = "staleReminderDays"
+    private static let appearanceModeKey = "appearanceMode"
+    private static let interfaceDirectionKey = "interfaceDirection"
 
     private let tmdbService = TMDBService()
     private let stremioService = StremioService()
@@ -91,8 +119,16 @@ final class Store: ObservableObject {
     private let oauthService = OAuthService()
 
     init() {
-        entries = Self.loadEntries()
-        watchEvents = Self.loadWatchEvents()
+        let loadedEntries = Self.loadSafely([AnimeEntry].self, from: Self.entriesFileURL, label: "قائمتك")
+        entries = loadedEntries.values
+        let loadedEvents = Self.loadSafely([WatchEvent].self, from: Self.watchEventsFileURL, label: "سجل المشاهدة")
+        watchEvents = loadedEvents.values
+        let loadedUnmatched = Self.loadSafely(
+            [UnmatchedStremioItem].self, from: Self.unmatchedFileURL, label: "العناصر غير المطابقة")
+        unmatchedItems = loadedUnmatched.values
+        let recoveryMessages = [loadedEntries.message, loadedEvents.message, loadedUnmatched.message]
+            .compactMap { $0 }
+        dataRecoveryMessage = recoveryMessages.isEmpty ? nil : recoveryMessages.joined(separator: "\n")
         // didSet does not fire during initialization, so loading the
         // saved key here does not rewrite the Keychain.
         tmdbApiKey = Keychain.load(account: Self.tmdbKeyAccount) ?? ""
@@ -106,6 +142,12 @@ final class Store: ObservableObject {
         let storedBackgroundDate = UserDefaults.standard.double(forKey: Self.lastBackgroundRefreshDateKey)
         lastBackgroundRefreshDate = storedBackgroundDate > 0
             ? Date(timeIntervalSince1970: storedBackgroundDate) : nil
+        if UserDefaults.standard.object(forKey: Self.staleReminderDaysKey) != nil {
+            staleReminderDays = UserDefaults.standard.integer(forKey: Self.staleReminderDaysKey)
+        }
+        appearanceMode = UserDefaults.standard.string(forKey: Self.appearanceModeKey) ?? "system"
+        interfaceDirection = UserDefaults.standard.string(forKey: Self.interfaceDirectionKey) ?? "rtl"
+        savedFriendList = Self.loadFriendList()
         Task { await refreshNotificationStatus() }
     }
 
@@ -128,34 +170,209 @@ final class Store: ObservableObject {
         documentsURL.appendingPathComponent("watch-events.json")
     }
 
-    private static func loadEntries() -> [AnimeEntry] {
-        guard let data = try? Data(contentsOf: entriesFileURL) else { return [] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([AnimeEntry].self, from: data)) ?? []
+    private static var unmatchedFileURL: URL {
+        documentsURL.appendingPathComponent("unmatched-stremio.json")
     }
 
-    private static func loadWatchEvents() -> [WatchEvent] {
-        guard let data = try? Data(contentsOf: watchEventsFileURL) else { return [] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([WatchEvent].self, from: data)) ?? []
+    private static var friendListFileURL: URL {
+        documentsURL.appendingPathComponent("friend-list.json")
     }
 
-    private func saveEntries() {
+    private static func loadFriendList() -> SharedListExport? {
+        guard let data = try? Data(contentsOf: friendListFileURL) else { return nil }
+        return try? makeDecoder().decode(SharedListExport.self, from: data)
+    }
+
+    /// Persists the last imported friend list (name + date +
+    /// entries) so comparison survives closing the app.
+    func saveFriendList(_ export: SharedListExport) {
+        savedFriendList = export
+        if let data = try? Self.makeEncoder().encode(export) {
+            Self.rotateBackups(for: Self.friendListFileURL, newData: data)
+            try? data.write(to: Self.friendListFileURL, options: [.atomic])
+        }
+    }
+
+    func clearFriendList() {
+        savedFriendList = nil
+        try? FileManager.default.removeItem(at: Self.friendListFileURL)
+    }
+
+    private static func backupURL(for url: URL, slot: Int) -> URL {
+        url.deletingPathExtension()
+            .appendingPathExtension("backup-\(slot).json")
+    }
+
+    /// Result of a safe load: recovered values plus an Arabic
+    /// explanation when anything unusual happened.
+    private struct LoadResult<T> {
+        var values: [T]
+        var message: String?
+    }
+
+    /// Lossy array decoding: valid elements survive even when a few
+    /// elements are corrupt; the skipped count is reported.
+    private struct LossyArray<T: Decodable>: Decodable {
+        var values: [T] = []
+        var skipped: Int = 0
+
+        init(from decoder: Decoder) throws {
+            var container = try decoder.unkeyedContainer()
+            while !container.isAtEnd {
+                if let value = try? container.decode(T.self) {
+                    values.append(value)
+                } else {
+                    skipped += 1
+                    // Consume the broken element so decoding can continue.
+                    _ = try? container.decode(AnyDecodablePlaceholder.self)
+                }
+            }
+        }
+    }
+
+    private struct AnyDecodablePlaceholder: Decodable {
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if container.decodeNil() { return }
+            if (try? container.decode(Bool.self)) != nil { return }
+            if (try? container.decode(Double.self)) != nil { return }
+            if (try? container.decode(String.self)) != nil { return }
+            if (try? container.decode([AnyDecodablePlaceholder].self)) != nil { return }
+            _ = try? container.decode([String: AnyDecodablePlaceholder].self)
+        }
+    }
+
+    private static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+
+    private static func makeEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(entries) else { return }
-        try? data.write(to: Self.entriesFileURL, options: [.atomic])
+        return encoder
     }
 
-    private func saveWatchEvents() {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(watchEvents) else { return }
-        try? data.write(to: Self.watchEventsFileURL, options: [.atomic])
+    /// Loads a JSON array file without ever turning a decode
+    /// failure into an empty, overwritable list:
+    /// 1. Normal decode.
+    /// 2. Lossy decode (keep valid elements, count skipped).
+    /// 3. Quarantine the corrupt file with a timestamped name and
+    ///    restore the newest valid rotating backup.
+    /// A missing file is a fresh install: empty, no message.
+    private static func loadSafely<T: Codable>(
+        _ type: [T].Type,
+        from url: URL,
+        label: String
+    ) -> LoadResult<T> {
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+            return LoadResult(values: [], message: nil)
+        }
+        let decoder = makeDecoder()
+        if let values = try? decoder.decode([T].self, from: data) {
+            return LoadResult(values: values, message: nil)
+        }
+        if let lossy = try? decoder.decode(LossyArray<T>.self, from: data),
+           !lossy.values.isEmpty {
+            quarantine(url)
+            writeAtomically(lossy.values, to: url)
+            return LoadResult(
+                values: lossy.values,
+                message: "وجدنا \(lossy.skipped) عنصرًا تالفًا في \(label) وتجاوزناه، وبقية بياناتك سليمة. حُفظ الملف الأصلي جانبًا للمراجعة."
+            )
+        }
+        quarantine(url)
+        for slot in 1...3 {
+            let backup = backupURL(for: url, slot: slot)
+            guard let backupData = try? Data(contentsOf: backup),
+                  let values = try? decoder.decode([T].self, from: backupData)
+            else {
+                continue
+            }
+            writeAtomically(values, to: url)
+            return LoadResult(
+                values: values,
+                message: "تعذّرت قراءة ملف \(label)، فاسترجعنا أحدث نسخة احتياطية سليمة (\(values.count) عنصر). الملف التالف محفوظ جانبًا ولم يُحذف."
+            )
+        }
+        return LoadResult(
+            values: [],
+            message: "تعذّرت قراءة ملف \(label) ولم نجد نسخة احتياطية سليمة. الملف التالف محفوظ جانبًا باسم مؤرخ ولم يُكتب فوقه."
+        )
+    }
+
+    private static func quarantine(_ url: URL) {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let stamp = formatter.string(from: Date())
+        let destination = url.deletingPathExtension()
+            .appendingPathExtension("corrupt-\(stamp).json")
+        try? FileManager.default.moveItem(at: url, to: destination)
+    }
+
+    @discardableResult
+    private static func writeAtomically<T: Encodable>(_ values: [T], to url: URL) -> Bool {
+        guard let data = try? makeEncoder().encode(values) else { return false }
+        do {
+            try data.write(to: url, options: [.atomic])
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Rotates backups (current -> backup-1 -> backup-2 -> backup-3)
+    /// when the on-disk content is about to change.
+    private static func rotateBackups(for url: URL, newData: Data) {
+        guard let existing = try? Data(contentsOf: url),
+              !existing.isEmpty,
+              existing != newData
+        else {
+            return
+        }
+        let fileManager = FileManager.default
+        for slot in stride(from: 3, through: 2, by: -1) {
+            let source = backupURL(for: url, slot: slot - 1)
+            let destination = backupURL(for: url, slot: slot)
+            if fileManager.fileExists(atPath: source.path) {
+                try? fileManager.removeItem(at: destination)
+                try? fileManager.copyItem(at: source, to: destination)
+            }
+        }
+        let first = backupURL(for: url, slot: 1)
+        try? fileManager.removeItem(at: first)
+        try? existing.write(to: first, options: [.atomic])
+    }
+
+    /// Saves with rotating backups and an empty-overwrite guard: an
+    /// empty list never replaces existing non-empty data unless the
+    /// caller explicitly allows it (user deleted everything).
+    private func saveSafely<T: Codable>(_ values: [T], to url: URL, allowEmpty: Bool) {
+        guard let data = try? Self.makeEncoder().encode(values) else { return }
+        if values.isEmpty, !allowEmpty,
+           let existing = try? Data(contentsOf: url), !existing.isEmpty,
+           let decoded = try? Self.makeDecoder().decode([T].self, from: existing),
+           !decoded.isEmpty {
+            dataRecoveryMessage = "منعنا حفظ قائمة فارغة فوق بيانات موجودة حمايةً لقائمتك. إذا كنت تريد حذف كل شيء فعلًا، احذف العناصر بنفسك من القائمة."
+            return
+        }
+        Self.rotateBackups(for: url, newData: data)
+        try? data.write(to: url, options: [.atomic])
+    }
+
+    private func saveEntries(allowEmpty: Bool = false) {
+        saveSafely(entries, to: Self.entriesFileURL, allowEmpty: allowEmpty)
+    }
+
+    private func saveWatchEvents(allowEmpty: Bool = false) {
+        saveSafely(watchEvents, to: Self.watchEventsFileURL, allowEmpty: allowEmpty)
+    }
+
+    private func saveUnmatchedItems(allowEmpty: Bool = false) {
+        saveSafely(unmatchedItems, to: Self.unmatchedFileURL, allowEmpty: allowEmpty)
     }
 
     // MARK: - Watch history
@@ -167,18 +384,20 @@ final class Store: ObservableObject {
             .sorted { $0.date > $1.date }
     }
 
-    /// Records one event per newly watched episode in (from, to].
+    /// Records one event per newly watched episode in `episodes`,
+    /// skipping episodes that already have an event (no duplicates
+    /// when the same progress is reported twice).
     private func recordEvents(
         entryId: UUID,
-        from oldCount: Int,
-        to newCount: Int,
+        episodes: Set<Int>,
         date: Date,
         source: WatchSource,
-        durationMinutes: Int?
+        durationMinutes: Int?,
+        isHistorical: Bool = false
     ) {
-        guard newCount > oldCount else { return }
-        for episode in (oldCount + 1)...newCount {
-            // Avoid duplicates if the same progress is reported twice.
+        guard !episodes.isEmpty else { return }
+        var added = false
+        for episode in episodes.sorted() where episode > 0 {
             let exists = watchEvents.contains {
                 $0.entryId == entryId && $0.episode == episode
             }
@@ -188,11 +407,44 @@ final class Store: ObservableObject {
                     episode: episode,
                     date: date,
                     source: source,
-                    durationMinutes: durationMinutes
+                    durationMinutes: durationMinutes,
+                    isHistorical: isHistorical ? true : nil
                 ))
+                added = true
             }
         }
-        saveWatchEvents()
+        if added {
+            saveWatchEvents()
+        }
+    }
+
+    /// Compatibility wrapper: events for (from, to].
+    private func recordEvents(
+        entryId: UUID,
+        from oldCount: Int,
+        to newCount: Int,
+        date: Date,
+        source: WatchSource,
+        durationMinutes: Int?
+    ) {
+        guard newCount > oldCount else { return }
+        recordEvents(
+            entryId: entryId,
+            episodes: Set((oldCount + 1)...newCount),
+            date: date,
+            source: source,
+            durationMinutes: durationMinutes
+        )
+    }
+
+    /// Removes history events for episodes no longer watched.
+    private func removeEvents(entryId: UUID, episodes: Set<Int>) {
+        guard !episodes.isEmpty else { return }
+        let before = watchEvents.count
+        watchEvents.removeAll { $0.entryId == entryId && episodes.contains($0.episode) }
+        if watchEvents.count != before {
+            saveWatchEvents(allowEmpty: true)
+        }
     }
 
     /// Drops history events above a corrected (lower) progress value.
@@ -200,8 +452,28 @@ final class Store: ObservableObject {
         let before = watchEvents.count
         watchEvents.removeAll { $0.entryId == entryId && $0.episode > count }
         if watchEvents.count != before {
-            saveWatchEvents()
+            saveWatchEvents(allowEmpty: true)
         }
+    }
+
+    /// Reconciles history with an exact watched-set change:
+    /// events added for newly watched, removed for unwatched.
+    private func reconcileEvents(
+        entryId: UUID,
+        oldSet: Set<Int>,
+        newSet: Set<Int>,
+        date: Date,
+        source: WatchSource,
+        durationMinutes: Int?
+    ) {
+        recordEvents(
+            entryId: entryId,
+            episodes: newSet.subtracting(oldSet),
+            date: date,
+            source: source,
+            durationMinutes: durationMinutes
+        )
+        removeEvents(entryId: entryId, episodes: oldSet.subtracting(newSet))
     }
 
     // MARK: - Entry lookup
@@ -252,28 +524,43 @@ final class Store: ObservableObject {
     // MARK: - Entry mutations
 
     /// Inserts a new entry or merges into the existing one (matched by
-    /// TMDB / MAL / AniList / IMDb / Stremio id, then title). Rating,
-    /// favorite, notes and the watch history are always preserved on
-    /// merge; empty incoming fields never erase existing data and
-    /// watched progress never goes backwards. Any progress increase is
-    /// written to the watch history with the given source.
+    /// TMDB / MAL / AniList / IMDb / Stremio id, then title).
+    ///
+    /// Merge rules (Anitr 2.3):
+    /// - Rating, favorite, notes and watch history are preserved.
+    /// - A manually set status (`statusManuallySet`) is never
+    ///   overwritten by sync/import, except genuine completion:
+    ///   every known episode watched moves it to `.completed`.
+    /// - Stremio candidates carry `lastSyncedStremioEpisodeNumbers`
+    ///   as the remote set. Only episodes new relative to the
+    ///   previously synced baseline are added, so a manual
+    ///   correction 8 -> {1,2,3} survives re-syncing Stremio {1...8}
+    ///   (no change, no new events), and a later Stremio {1...9}
+    ///   adds only episode 9 -> {1,2,3,9}.
+    /// - Manual/import candidates (Discover, Friends) never lower
+    ///   or raise existing progress and never change its status.
     @discardableResult
-    func addOrUpdate(_ candidate: AnimeEntry, source: WatchSource = .manual) -> AnimeEntry {
+    func addOrUpdate(
+        _ candidate: AnimeEntry,
+        source: WatchSource = .manual,
+        historicalImport: Bool = false
+    ) -> AnimeEntry {
         guard let index = index(matching: candidate) else {
             var inserted = candidate
-            if inserted.totalEpisodes > 0 {
-                inserted.watchedEpisodes = min(inserted.watchedEpisodes, inserted.totalEpisodes)
-            }
+            inserted.normalizeProgress()
             entries.append(inserted)
             sortEntries()
             saveEntries()
+            // First import of existing progress is historical: it
+            // must not inflate this week's stats or the streak.
+            let historical = historicalImport || source == .stremio
             recordEvents(
                 entryId: inserted.id,
-                from: 0,
-                to: inserted.watchedEpisodes,
+                episodes: inserted.watchedSet,
                 date: inserted.lastWatched ?? Date(),
-                source: source,
-                durationMinutes: inserted.episodeRuntimeMinutes
+                source: historical ? .imported : source,
+                durationMinutes: inserted.episodeRuntimeMinutes,
+                isHistorical: historical
             )
             return inserted
         }
@@ -295,24 +582,84 @@ final class Store: ObservableObject {
         merged.lastEpisodeAirDate = candidate.lastEpisodeAirDate ?? existing.lastEpisodeAirDate
         merged.episodeRuntimeMinutes = candidate.episodeRuntimeMinutes ?? existing.episodeRuntimeMinutes
         merged.reminderSnoozedUntil = existing.reminderSnoozedUntil
+        merged.seasons = candidate.seasons ?? existing.seasons
+        merged.externalSeasonMappings = existing.externalSeasonMappings
+        merged.mediaKind = candidate.mediaKind ?? existing.mediaKind
+        merged.firstAirYear = candidate.firstAirYear ?? existing.firstAirYear
+        merged.englishTitle = candidate.englishTitle ?? existing.englishTitle
+        merged.statusManuallySet = existing.statusManuallySet
+        merged.matchManuallyCorrected = existing.matchManuallyCorrected
+        merged.lastAniListUploadFingerprint = existing.lastAniListUploadFingerprint
+        merged.lastMALUploadFingerprint = existing.lastMALUploadFingerprint
+        if existing.matchManuallyCorrected == true {
+            // User corrected this match by hand: sync updates
+            // progress only, never identity metadata.
+            merged.tmdbId = existing.tmdbId
+            merged.title = existing.title
+            merged.originalTitle = existing.originalTitle
+            merged.posterPath = existing.posterPath
+            merged.overview = existing.overview
+            merged.genres = existing.genres
+            merged.seasons = existing.seasons
+            merged.firstAirYear = existing.firstAirYear
+            merged.englishTitle = existing.englishTitle
+            if existing.totalEpisodes > 0 {
+                merged.totalEpisodes = existing.totalEpisodes
+            }
+        }
         if merged.originalTitle.isEmpty { merged.originalTitle = existing.originalTitle }
         if merged.posterPath == nil { merged.posterPath = existing.posterPath }
         if merged.overview.isEmpty { merged.overview = existing.overview }
         if merged.totalEpisodes == 0 { merged.totalEpisodes = existing.totalEpisodes }
         if merged.genres.isEmpty { merged.genres = existing.genres }
         if merged.lastWatched == nil { merged.lastWatched = existing.lastWatched }
-        merged.watchedEpisodes = max(existing.watchedEpisodes, candidate.watchedEpisodes)
-        if merged.totalEpisodes > 0 {
-            merged.watchedEpisodes = min(merged.watchedEpisodes, merged.totalEpisodes)
+
+        let oldSet = existing.watchedSet
+        var newSet = oldSet
+        if source == .stremio {
+            let remoteSet = Set(candidate.lastSyncedStremioEpisodeNumbers ?? [])
+            if let baseline = existing.lastSyncedStremioEpisodeNumbers {
+                // Only genuinely new remote episodes are applied.
+                newSet.formUnion(remoteSet.subtracting(Set(baseline)))
+            } else if oldSet.isEmpty {
+                // First sync of an untouched entry: take remote as-is.
+                newSet = remoteSet
+            }
+            // Legacy entry with progress but no baseline (pre-2.3):
+            // keep local progress exactly as the user left it and
+            // adopt the remote set as the baseline, so a correction
+            // made before upgrading is not undone. Episodes watched
+            // in Stremio before the upgrade but never synced will
+            // be picked up when the next new episode appears.
+            merged.lastSyncedStremioEpisodeNumbers = remoteSet.sorted()
+            merged.lastStremioFingerprint = candidate.lastStremioFingerprint
+                ?? existing.lastStremioFingerprint
+        } else {
+            merged.lastSyncedStremioEpisodeNumbers = existing.lastSyncedStremioEpisodeNumbers
+            merged.lastStremioFingerprint = existing.lastStremioFingerprint
+        }
+        merged.setWatchedSet(newSet)
+
+        // Status: manual status wins; otherwise derive from progress.
+        if existing.statusManuallySet == true {
+            merged.status = existing.status
+            if merged.totalEpisodes > 0,
+               (1...merged.totalEpisodes).allSatisfy({ merged.watchedSet.contains($0) }) {
+                merged.status = .completed
+            }
+        } else if source == .stremio {
+            merged.status = Self.derivedStatus(for: merged)
+        } else {
+            merged.status = existing.status
         }
 
         entries[index] = merged
         sortEntries()
         saveEntries()
-        recordEvents(
+        reconcileEvents(
             entryId: merged.id,
-            from: existing.watchedEpisodes,
-            to: merged.watchedEpisodes,
+            oldSet: oldSet,
+            newSet: merged.watchedSet,
             date: candidate.lastWatched ?? Date(),
             source: source,
             durationMinutes: merged.episodeRuntimeMinutes
@@ -320,80 +667,155 @@ final class Store: ObservableObject {
         return merged
     }
 
-    /// Saves edits from the detail screen. Progress changes made here
-    /// are reflected in the watch history (new episodes recorded,
-    /// events above a lowered progress removed).
-    func update(_ entry: AnimeEntry) {
+    /// Status implied by progress alone (used when the user has not
+    /// set a status manually, and by «إعادة الحالة تلقائية»).
+    static func derivedStatus(for entry: AnimeEntry) -> WatchStatus {
+        if entry.totalEpisodes > 0,
+           (1...entry.totalEpisodes).allSatisfy({ entry.watchedSet.contains($0) }) {
+            return .completed
+        }
+        if !entry.watchedSet.isEmpty || entry.lastWatched != nil {
+            return .watching
+        }
+        return .plan
+    }
+
+    /// «إعادة الحالة تلقائية»: clears the manual flag and derives
+    /// the status from progress again.
+    func resetStatusToAutomatic(_ entry: AnimeEntry) {
         guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
-        let oldCount = entries[index].watchedEpisodes
-        var updated = entry
-        updated.rating = min(10, max(0, updated.rating))
-        updated.totalEpisodes = max(0, updated.totalEpisodes)
-        updated.watchedEpisodes = max(0, updated.watchedEpisodes)
-        if updated.totalEpisodes > 0 {
-            updated.watchedEpisodes = min(updated.watchedEpisodes, updated.totalEpisodes)
-        }
-        entries[index] = updated
+        entries[index].statusManuallySet = false
+        entries[index].status = Self.derivedStatus(for: entries[index])
         saveEntries()
-        if updated.watchedEpisodes > oldCount {
-            recordEvents(
-                entryId: updated.id,
-                from: oldCount,
-                to: updated.watchedEpisodes,
-                date: Date(),
-                source: .manual,
-                durationMinutes: updated.episodeRuntimeMinutes
-            )
-        } else if updated.watchedEpisodes < oldCount {
-            trimEvents(entryId: updated.id, to: updated.watchedEpisodes)
-        }
         Task { await refreshNotifications() }
     }
 
-    /// Sets progress directly (episode grid taps). Tapping episode N
-    /// means "watched up to N"; tapping the current last watched
-    /// episode again steps back by one.
+    /// Explicit manual status change from the detail screen.
+    func setStatusManually(_ entry: AnimeEntry, status: WatchStatus) {
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        entries[index].status = status
+        entries[index].statusManuallySet = true
+        saveEntries()
+        Task { await refreshNotifications() }
+    }
+
+    /// Saves edits from the detail screen. A status change made
+    /// here is manual and sync will not overwrite it. Progress is
+    /// reconciled per episode against the watch history.
+    func update(_ entry: AnimeEntry) {
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        let old = entries[index]
+        var updated = entry
+        updated.rating = min(10, max(0, updated.rating))
+        updated.totalEpisodes = max(0, updated.totalEpisodes)
+        updated.normalizeProgress()
+        if updated.status != old.status {
+            updated.statusManuallySet = true
+        }
+        entries[index] = updated
+        saveEntries()
+        reconcileEvents(
+            entryId: updated.id,
+            oldSet: old.watchedSet,
+            newSet: updated.watchedSet,
+            date: Date(),
+            source: .manual,
+            durationMinutes: updated.episodeRuntimeMinutes
+        )
+        Task { await refreshNotifications() }
+    }
+
+    /// Toggles one episode in the grid: watched {1,2,5} is kept
+    /// exactly, gaps and all.
+    func toggleEpisode(_ entry: AnimeEntry, episode: Int) {
+        guard episode > 0,
+              let index = entries.firstIndex(where: { $0.id == entry.id })
+        else { return }
+        var updated = entries[index]
+        if updated.totalEpisodes > 0, episode > updated.totalEpisodes { return }
+        let oldSet = updated.watchedSet
+        var newSet = oldSet
+        if newSet.contains(episode) {
+            newSet.remove(episode)
+        } else {
+            newSet.insert(episode)
+        }
+        applyManualProgress(&updated, oldSet: oldSet, newSet: newSet)
+        entries[index] = updated
+        saveEntries()
+        reconcileEvents(
+            entryId: updated.id,
+            oldSet: oldSet,
+            newSet: updated.watchedSet,
+            date: Date(),
+            source: .manual,
+            durationMinutes: updated.episodeRuntimeMinutes
+        )
+        Task { await refreshNotifications() }
+    }
+
+    /// Shared manual-progress bookkeeping: lastWatched, status
+    /// transitions (never fighting a manual status except genuine
+    /// completion), and clearing the stale snooze on new progress.
+    private func applyManualProgress(
+        _ updated: inout AnimeEntry,
+        oldSet: Set<Int>,
+        newSet: Set<Int>
+    ) {
+        updated.setWatchedSet(newSet)
+        let gained = !newSet.subtracting(oldSet).isEmpty
+        if gained {
+            updated.lastWatched = Date()
+            updated.reminderSnoozedUntil = nil
+        }
+        let allWatched = updated.totalEpisodes > 0
+            && (1...updated.totalEpisodes).allSatisfy { updated.watchedSet.contains($0) }
+        if allWatched {
+            updated.status = .completed
+        } else if updated.statusManuallySet == true {
+            if updated.status == .completed, !newSet.isEmpty {
+                // Un-watching an episode of a manually completed
+                // entry keeps the manual flag but not "completed".
+                updated.status = .watching
+            }
+        } else if gained {
+            updated.status = .watching
+        } else if updated.status == .completed {
+            updated.status = newSet.isEmpty ? .plan : .watching
+        }
+    }
+
+    /// Sets progress to exactly episodes 1...target (legacy
+    /// contiguous behaviour, kept for any caller that wants it;
+    /// the grid now toggles single episodes instead).
     func setProgress(_ entry: AnimeEntry, to episode: Int) {
         guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
         var updated = entries[index]
-        let oldCount = updated.watchedEpisodes
         var target = max(0, episode)
         if updated.totalEpisodes > 0 {
             target = min(target, updated.totalEpisodes)
         }
-        updated.watchedEpisodes = target
-        if target > oldCount {
-            updated.lastWatched = Date()
-            if updated.totalEpisodes > 0, target >= updated.totalEpisodes {
-                updated.status = .completed
-            } else if updated.status == .plan || updated.status == .paused || updated.status == .dropped {
-                updated.status = .watching
-            }
-        } else if target < oldCount, updated.status == .completed {
-            updated.status = .watching
-        }
+        let oldSet = updated.watchedSet
+        let newSet: Set<Int> = target > 0 ? Set(1...target) : []
+        applyManualProgress(&updated, oldSet: oldSet, newSet: newSet)
         entries[index] = updated
         saveEntries()
-        if target > oldCount {
-            recordEvents(
-                entryId: updated.id,
-                from: oldCount,
-                to: target,
-                date: Date(),
-                source: .manual,
-                durationMinutes: updated.episodeRuntimeMinutes
-            )
-        } else if target < oldCount {
-            trimEvents(entryId: updated.id, to: target)
-        }
+        reconcileEvents(
+            entryId: updated.id,
+            oldSet: oldSet,
+            newSet: updated.watchedSet,
+            date: Date(),
+            source: .manual,
+            durationMinutes: updated.episodeRuntimeMinutes
+        )
         Task { await refreshNotifications() }
     }
 
     func delete(_ entry: AnimeEntry) {
         entries.removeAll { $0.id == entry.id }
         watchEvents.removeAll { $0.entryId == entry.id }
-        saveEntries()
-        saveWatchEvents()
+        saveEntries(allowEmpty: true)
+        saveWatchEvents(allowEmpty: true)
         Task { await refreshNotifications() }
     }
 
@@ -401,37 +823,48 @@ final class Store: ObservableObject {
         let ids = offsets.map { list[$0].id }
         entries.removeAll { ids.contains($0.id) }
         watchEvents.removeAll { ids.contains($0.entryId) }
-        saveEntries()
-        saveWatchEvents()
+        saveEntries(allowEmpty: true)
+        saveWatchEvents(allowEmpty: true)
         Task { await refreshNotifications() }
     }
 
+    /// «شاهدت حلقة ✓»: marks the smallest unwatched episode, so
+    /// gaps ({1,2,5} -> next is 3) fill in order.
     func incrementEpisode(_ entry: AnimeEntry) {
         guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
         var updated = entries[index]
-        if updated.totalEpisodes > 0, updated.watchedEpisodes >= updated.totalEpisodes {
+        guard let next = updated.nextEpisodeToWatch else { return }
+        // Cap: never count past the last aired episode we know of.
+        if let lastAired = updated.lastEpisodeNumber, lastAired > 0, next > lastAired {
             return
         }
-        let oldCount = updated.watchedEpisodes
-        updated.watchedEpisodes += 1
-        updated.lastWatched = Date()
-        updated.reminderSnoozedUntil = nil
-        if updated.totalEpisodes > 0, updated.watchedEpisodes >= updated.totalEpisodes {
-            updated.status = .completed
-        } else if updated.status == .plan || updated.status == .paused || updated.status == .dropped {
-            updated.status = .watching
-        }
+        let oldSet = updated.watchedSet
+        var newSet = oldSet
+        newSet.insert(next)
+        applyManualProgress(&updated, oldSet: oldSet, newSet: newSet)
         entries[index] = updated
         saveEntries()
-        recordEvents(
+        reconcileEvents(
             entryId: updated.id,
-            from: oldCount,
-            to: updated.watchedEpisodes,
+            oldSet: oldSet,
+            newSet: updated.watchedSet,
             date: Date(),
             source: .manual,
             durationMinutes: updated.episodeRuntimeMinutes
         )
         Task { await refreshNotifications() }
+    }
+
+    /// Why +1 is unavailable, or nil when it can be used. Unknown
+    /// totals are allowed (the UI shows a small warning instead).
+    func incrementBlockReason(for entry: AnimeEntry) -> String? {
+        guard let next = entry.nextEpisodeToWatch else {
+            return "وصلت آخر حلقة معروفة"
+        }
+        if let lastAired = entry.lastEpisodeNumber, lastAired > 0, next > lastAired {
+            return "الحلقة \(next) لسى ما نزلت"
+        }
+        return nil
     }
 
     func toggleFavorite(_ entry: AnimeEntry) {
@@ -454,7 +887,7 @@ final class Store: ObservableObject {
     /// Watching entries with no activity for 14+ days, stalest first.
     var staleEntries: [AnimeEntry] {
         entries
-            .filter { $0.isStale }
+            .filter { $0.isStale(afterDays: staleReminderDays) }
             .sorted {
                 ($0.lastActivityDate ?? .distantPast) < ($1.lastActivityDate ?? .distantPast)
             }
@@ -463,6 +896,7 @@ final class Store: ObservableObject {
     func moveToPaused(_ entry: AnimeEntry) {
         guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
         entries[index].status = .paused
+        entries[index].statusManuallySet = true
         saveEntries()
         Task { await refreshNotifications() }
     }
@@ -482,7 +916,16 @@ final class Store: ObservableObject {
     func correctMatch(entryId: UUID, show: TMDBShow, details: TMDBDetails?) async {
         guard let index = entries.firstIndex(where: { $0.id == entryId }) else { return }
         var updated = entries[index]
+        let oldSet = updated.watchedSet
         updated.tmdbId = show.id
+        // A different show means old external ids/mappings are wrong.
+        updated.anilistId = nil
+        updated.malId = nil
+        updated.externalSeasonMappings = nil
+        updated.mediaKind = "series"
+        updated.matchManuallyCorrected = true
+        updated.firstAirYear = details?.firstAirYear
+        updated.englishTitle = details?.englishName
         updated.title = details?.displayTitle ?? show.displayTitle
         let original = details?.originalName ?? show.originalName ?? ""
         if !original.isEmpty { updated.originalTitle = original }
@@ -494,8 +937,11 @@ final class Store: ObservableObject {
         }
         if let total = details?.numberOfEpisodes, total > 0 {
             updated.totalEpisodes = total
-            updated.watchedEpisodes = min(updated.watchedEpisodes, total)
         }
+        if let seasons = details?.seasonInfos, !seasons.isEmpty {
+            updated.seasons = seasons
+        }
+        updated.normalizeProgress()
         var genres = TMDBService.genreNames(for: details?.genres)
         if genres.isEmpty {
             genres = TMDBService.genreNames(for: show.genreIds)
@@ -506,6 +952,7 @@ final class Store: ObservableObject {
         }
         entries[index] = updated
         saveEntries()
+        removeEvents(entryId: updated.id, episodes: oldSet.subtracting(updated.watchedSet))
         await refreshNotifications()
     }
 
@@ -529,22 +976,66 @@ final class Store: ObservableObject {
         if let total = details.numberOfEpisodes, total > 0, entry.totalEpisodes == 0 {
             entry.totalEpisodes = total
         }
+        let seasons = details.seasonInfos
+        if !seasons.isEmpty {
+            entry.seasons = seasons
+        }
+        if let year = details.firstAirYear {
+            entry.firstAirYear = year
+        }
+        if let english = details.englishName, !english.isEmpty {
+            entry.englishTitle = english
+        }
+        if entry.mediaKind == nil {
+            entry.mediaKind = "series"
+        }
+        entry.normalizeProgress()
     }
 
-    /// Refreshes next/last episode air dates from TMDB for entries
-    /// being watched or planned, then reschedules notifications.
+    /// Refreshes next/last episode air dates and season maps from
+    /// TMDB for entries being watched or planned (bounded parallel
+    /// fetches, cached responses), then reschedules notifications.
     func refreshNextEpisodeInfo() async {
+        guard !refreshingNextEpisodeInfo else { return }
+        refreshingNextEpisodeInfo = true
+        defer { refreshingNextEpisodeInfo = false }
         guard hasTMDBKey else {
+            await refreshNextEpisodeInfoFromCinemeta()
             await refreshNotifications()
             return
         }
+        let targets: [(UUID, Int)] = entries.compactMap { entry in
+            guard entry.status == .watching || entry.status == .plan,
+                  !entry.isMovie,
+                  let tmdbId = entry.tmdbId else { return nil }
+            return (entry.id, tmdbId)
+        }
+        let apiKey = tmdbApiKey
+        let service = tmdbService
+        var detailsByEntry: [UUID: TMDBDetails] = [:]
+        await withTaskGroup(of: (UUID, TMDBDetails?).self) { group in
+            var iterator = targets.makeIterator()
+            var running = 0
+            while running < 5, let target = iterator.next() {
+                group.addTask {
+                    (target.0, try? await service.details(apiKey: apiKey, id: target.1))
+                }
+                running += 1
+            }
+            for await (entryId, details) in group {
+                if let details {
+                    detailsByEntry[entryId] = details
+                }
+                if let target = iterator.next() {
+                    group.addTask {
+                        (target.0, try? await service.details(apiKey: apiKey, id: target.1))
+                    }
+                }
+            }
+        }
         var changed = false
         for index in entries.indices {
-            let entry = entries[index]
-            guard entry.status == .watching || entry.status == .plan,
-                  let tmdbId = entry.tmdbId else { continue }
-            guard let details = try? await tmdbService.details(apiKey: tmdbApiKey, id: tmdbId)
-            else { continue }
+            guard let details = detailsByEntry[entries[index].id] else { continue }
             var updated = entries[index]
             applyEpisodeInfo(details, to: &updated)
             if updated != entries[index] {
@@ -556,6 +1047,58 @@ final class Store: ObservableObject {
             saveEntries()
         }
         await refreshNotifications()
+    }
+
+    /// Next-episode dates from Cinemeta `videos[].released` when
+    /// there is no TMDB key, so new-episode notifications still work.
+    private func refreshNextEpisodeInfoFromCinemeta() async {
+        var changed = false
+        for index in entries.indices {
+            let entry = entries[index]
+            guard entry.status == .watching || entry.status == .plan,
+                  !entry.isMovie,
+                  let imdbId = entry.imdbId, !imdbId.isEmpty,
+                  let meta = try? await stremioService.fetchCinemeta(imdbId: imdbId)
+            else { continue }
+            var updated = entries[index]
+            Self.applyCinemetaNextEpisode(meta, to: &updated)
+            if updated != entries[index] {
+                entries[index] = updated
+                changed = true
+            }
+        }
+        if changed {
+            saveEntries()
+        }
+    }
+
+    /// Finds the video for the smallest unwatched episode and
+    /// records its release date as the next-episode date.
+    static func applyCinemetaNextEpisode(_ meta: CinemetaMeta, to entry: inout AnimeEntry) {
+        let videos = StremioService.sortedVideos(meta.videos ?? [])
+            .filter { ($0.season ?? 1) > 0 }
+        guard !videos.isEmpty else { return }
+        if entry.totalEpisodes == 0 {
+            entry.totalEpisodes = videos.count
+        }
+        guard let next = entry.nextEpisodeToWatch else {
+            entry.nextEpisodeNumber = nil
+            entry.nextEpisodeAirDate = nil
+            return
+        }
+        for video in videos {
+            guard let season = video.season, let episode = video.episodeNumber,
+                  let absolute = StremioService.absoluteEpisode(
+                      season: season, episode: episode, videos: videos, seasons: entry.seasons ?? []
+                  ),
+                  absolute == next,
+                  let released = video.released,
+                  let date = ISO8601DateParser.parse(released)
+            else { continue }
+            entry.nextEpisodeNumber = next
+            entry.nextEpisodeAirDate = date
+            return
+        }
     }
 
     // MARK: - Notifications
@@ -572,14 +1115,31 @@ final class Store: ObservableObject {
     }
 
     func refreshNotifications() async {
-        await NotificationService.refresh(entries: entries)
+        await NotificationService.refresh(entries: entries, staleDays: staleReminderDays)
     }
 
     // MARK: - Export
 
-    /// JSON of the whole list, for sharing with friends.
-    func exportData() -> Data? {
-        let export = SharedListExport(version: 1, exportedAt: Date(), entries: entries)
+    /// JSON of the whole list, for sharing with friends. Safe by
+    /// default: private notes and ratings are stripped unless the
+    /// user explicitly opts in; sync internals (baselines,
+    /// fingerprints, manual flags) never leave the device. Only
+    /// ids needed for matching are kept.
+    func exportData(includeNotes: Bool = false, includeRatings: Bool = false) -> Data? {
+        let cleaned = entries.map { entry -> AnimeEntry in
+            var copy = entry
+            if !includeNotes { copy.notes = "" }
+            if !includeRatings { copy.rating = 0 }
+            copy.lastSyncedStremioEpisodeNumbers = nil
+            copy.lastStremioFingerprint = nil
+            copy.lastAniListUploadFingerprint = nil
+            copy.lastMALUploadFingerprint = nil
+            copy.statusManuallySet = nil
+            copy.matchManuallyCorrected = nil
+            copy.reminderSnoozedUntil = nil
+            return copy
+        }
+        let export = SharedListExport(version: 1, exportedAt: Date(), entries: cleaned)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -785,15 +1345,51 @@ final class Store: ObservableObject {
     private func applyExternalIds(_ outcome: ExternalSyncOutcome) {
         var changed = false
         for index in entries.indices {
-            if let anilistId = outcome.anilistIds[entries[index].id],
+            let entryId = entries[index].id
+            if let anilistId = outcome.anilistIds[entryId],
                entries[index].anilistId != anilistId {
                 entries[index].anilistId = anilistId
                 changed = true
             }
-            if let malId = outcome.malIds[entries[index].id],
+            if let malId = outcome.malIds[entryId],
                entries[index].malId != malId {
                 entries[index].malId = malId
                 changed = true
+            }
+            if let fingerprint = outcome.anilistFingerprints[entryId],
+               entries[index].lastAniListUploadFingerprint != fingerprint {
+                entries[index].lastAniListUploadFingerprint = fingerprint
+                changed = true
+            }
+            if let fingerprint = outcome.malFingerprints[entryId],
+               entries[index].lastMALUploadFingerprint != fingerprint {
+                entries[index].lastMALUploadFingerprint = fingerprint
+                changed = true
+            }
+            if let mappings = outcome.seasonMappings[entryId], !mappings.isEmpty {
+                var merged = entries[index].externalSeasonMappings ?? []
+                for mapping in mappings {
+                    if let existingIndex = merged.firstIndex(where: {
+                        $0.segmentIndex == mapping.segmentIndex
+                    }) {
+                        if let anilistId = mapping.anilistId {
+                            merged[existingIndex].anilistId = anilistId
+                        }
+                        if let malId = mapping.malId {
+                            merged[existingIndex].malId = malId
+                        }
+                        if let count = mapping.episodeCount {
+                            merged[existingIndex].episodeCount = count
+                        }
+                    } else {
+                        merged.append(mapping)
+                    }
+                }
+                merged.sort { $0.segmentIndex < $1.segmentIndex }
+                if merged != (entries[index].externalSeasonMappings ?? []) {
+                    entries[index].externalSeasonMappings = merged
+                    changed = true
+                }
             }
         }
         if changed {
@@ -802,9 +1398,12 @@ final class Store: ObservableObject {
     }
 
     private static func externalMessage(service: String, outcome: ExternalSyncOutcome) -> String {
-        var message = "تمت مزامنة \(outcome.updated) أنمي مع \(service)."
+        var message = "تمت مزامنة \(outcome.updated) أنمي (\(outcome.updatedSegments) موسم) مع \(service)، وتُخطّي \(outcome.skippedUnchanged) بدون تغيير."
+        if !outcome.warnings.isEmpty {
+            message += "\nتنبيهات: " + outcome.warnings.joined(separator: "؛ ") + "."
+        }
         if !outcome.failures.isEmpty {
-            message += " تعذّرت مزامنة: " + outcome.failures.joined(separator: "، ") + "."
+            message += "\nتعذّرت مزامنة: " + outcome.failures.joined(separator: "، ") + "."
         }
         return message
     }
@@ -817,14 +1416,16 @@ final class Store: ObservableObject {
     /// also resets the day-6 signing reminder). Returns false only
     /// when the system expired the task mid-run.
     func performBackgroundRefresh() async -> Bool {
+        var succeeded = true
         if stremioConnected {
-            await syncStremio()
+            succeeded = await syncStremio()
         } else {
             await refreshNextEpisodeInfo()
         }
         if Task.isCancelled { return false }
         await refreshNotifications()
         if Task.isCancelled { return false }
+        guard succeeded else { return false }
         lastBackgroundRefreshDate = Date()
         if let lastBackgroundRefreshDate {
             UserDefaults.standard.set(
@@ -843,17 +1444,54 @@ final class Store: ObservableObject {
         Task { await syncStremio() }
     }
 
-    /// Imports anime series from the Stremio library. Existing entries
-    /// are updated in place; rating/favorite/notes are preserved and
-    /// entries missing from Stremio are never deleted. Progress uses
-    /// the smart 85% rule (see StremioService.watchedCount) and never
-    /// moves backwards; increases land in the watch history.
-    func syncStremio() async {
-        guard !stremioSyncing else { return }
+    private enum StremioItemOutcome {
+        case entry(AnimeEntry)
+        case unmatched(UnmatchedStremioItem)
+        /// Confirmed non-anime (Cinemeta/TMDB say so): legitimately
+        /// not imported, not an error.
+        case nonAnime
+    }
+
+    /// Fingerprint of everything about a Stremio item that can
+    /// change its import result. Unchanged items are skipped
+    /// without any metadata request.
+    private func fingerprint(for item: StremioLibraryItem) -> String {
+        let state = item.state
+        let ratioBucket: String
+        if let duration = state?.duration, duration > 0, let offset = state?.timeOffset {
+            ratioBucket = offset / duration >= 0.85 ? "done" : "partial"
+        } else {
+            ratioBucket = "none"
+        }
+        return [
+            item.id,
+            item.type ?? "",
+            item.name ?? "",
+            item.poster ?? "",
+            state?.lastWatched ?? "",
+            state?.videoId ?? "",
+            state?.watched ?? "",
+            state?.flaggedWatched == true ? "flagged" : "",
+            ratioBucket,
+            hasTMDBKey ? "tmdb" : "notmdb"
+        ].joined(separator: "|")
+    }
+
+    /// Imports anime series and films from the Stremio library.
+    /// Existing entries update in place; manual status/progress
+    /// corrections survive (baseline-delta merge in `addOrUpdate`);
+    /// entries missing from Stremio are never deleted. Unchanged
+    /// items are skipped by fingerprint, metadata comes from cache
+    /// when possible, items process with bounded parallelism, and
+    /// anything that cannot be matched lands in `unmatchedItems`
+    /// with a reason instead of being skipped silently.
+    @discardableResult
+    func syncStremio() async -> Bool {
+        guard !stremioSyncing else { return false }
         guard let authKey = Keychain.load(account: Self.stremioAuthAccount) else {
             stremioConnected = false
             lastSyncMessage = "اربط حساب Stremio من الإعدادات أولًا."
-            return
+            return false
         }
 
         stremioSyncing = true
@@ -861,30 +1499,140 @@ final class Store: ObservableObject {
 
         do {
             let library = try await stremioService.fetchLibrary(authKey: authKey)
-            var syncedCount = 0
+            let candidates = library.filter {
+                ($0.type == "series" || $0.type == "movie" || $0.type == "anime")
+                    && $0.removed != true && $0.temp != true
+            }
 
-            for item in library {
-                guard item.type == "series", item.removed != true else { continue }
-                if let entry = await makeEntry(from: item) {
-                    addOrUpdate(entry, source: .stremio)
-                    syncedCount += 1
+            var toProcess: [StremioLibraryItem] = []
+            var skippedUnchanged = 0
+            for item in candidates {
+                let print = fingerprint(for: item)
+                if let existing = entries.first(where: { $0.stremioId == item.id }),
+                   existing.lastStremioFingerprint == print,
+                   existing.totalEpisodes > 0 || existing.isMovie,
+                   existing.seasons != nil || !hasTMDBKey || existing.tmdbId == nil {
+                    skippedUnchanged += 1
+                } else {
+                    toProcess.append(item)
                 }
             }
+
+            // Bounded parallelism (5) for metadata; merging stays
+            // serial on the main actor so events cannot duplicate.
+            var outcomes: [StremioItemOutcome] = []
+            await withTaskGroup(of: StremioItemOutcome.self) { group in
+                var iterator = toProcess.makeIterator()
+                var running = 0
+                while running < 5, let item = iterator.next() {
+                    group.addTask { await self.makeOutcome(from: item) }
+                    running += 1
+                }
+                for await outcome in group {
+                    outcomes.append(outcome)
+                    if let item = iterator.next() {
+                        group.addTask { await self.makeOutcome(from: item) }
+                    }
+                }
+            }
+
+            var updatedCount = 0
+            var nonAnimeCount = 0
+            var newUnmatched: [UnmatchedStremioItem] = []
+            for outcome in outcomes {
+                if Task.isCancelled { break }
+                switch outcome {
+                case .entry(let entry):
+                    addOrUpdate(entry, source: .stremio)
+                    updatedCount += 1
+                case .unmatched(let item):
+                    newUnmatched.append(item)
+                case .nonAnime:
+                    nonAnimeCount += 1
+                }
+            }
+            mergeUnmatched(newUnmatched, seenIds: Set(candidates.map { $0.id }))
 
             lastSyncDate = Date()
             if let lastSyncDate {
                 UserDefaults.standard.set(lastSyncDate.timeIntervalSince1970, forKey: Self.lastSyncDateKey)
             }
-            lastSyncMessage = "تمت مزامنة \(syncedCount) أنمي من Stremio."
+            var message = "مزامنة Stremio: حُدّث \(updatedCount)، تُخطّي \(skippedUnchanged) بدون تغيير"
+            if !newUnmatched.isEmpty {
+                message += "، و\(newUnmatched.count) عنصر لم يُطابق (شوف الإعدادات)"
+            }
+            if nonAnimeCount > 0 {
+                message += "، وتجاهلنا \(nonAnimeCount) مو أنمي"
+            }
+            message += "."
+            lastSyncMessage = message
             await refreshNextEpisodeInfo()
+            return !Task.isCancelled
         } catch StremioError.reconnectNeeded {
             Keychain.delete(account: Self.stremioAuthAccount)
             stremioConnected = false
             lastSyncMessage = StremioError.reconnectNeeded.errorDescription
+            return false
         } catch {
             lastSyncMessage = (error as? LocalizedError)?.errorDescription
                 ?? "تعذّرت المزامنة مع Stremio."
+            return false
         }
+    }
+
+    private func mergeUnmatched(_ newItems: [UnmatchedStremioItem], seenIds: Set<String>) {
+        let dismissed = Set(UserDefaults.standard.stringArray(forKey: Self.dismissedUnmatchedKey) ?? [])
+        var merged = unmatchedItems.filter { seenIds.contains($0.id) }
+        for item in newItems where !dismissed.contains(item.id) {
+            if let index = merged.firstIndex(where: { $0.id == item.id }) {
+                merged[index] = item
+            } else {
+                merged.append(item)
+            }
+        }
+        // Anything now in the list is no longer unmatched.
+        let knownStremioIds = Set(entries.compactMap { $0.stremioId })
+        merged.removeAll { knownStremioIds.contains($0.id) }
+        merged.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        if merged != unmatchedItems {
+            unmatchedItems = merged
+            saveUnmatchedItems(allowEmpty: true)
+        }
+    }
+
+    private static let dismissedUnmatchedKey = "dismissedUnmatchedStremioIds"
+
+    /// Adds an unmatched item manually as an anime entry.
+    func addUnmatchedManually(_ item: UnmatchedStremioItem) {
+        let isMovie = item.type == "movie"
+        let watched = item.watchedEpisodes ?? 0
+        var entry = AnimeEntry(
+            stremioId: item.id,
+            title: item.name,
+            posterPath: item.posterPath,
+            totalEpisodes: isMovie ? 1 : 0,
+            watchedEpisodes: watched,
+            status: watched > 0 ? .watching : .plan,
+            lastWatched: item.lastWatched
+        )
+        entry.mediaKind = isMovie ? "movie" : "series"
+        entry.normalizeProgress()
+        addOrUpdate(entry, source: .manual)
+        unmatchedItems.removeAll { $0.id == item.id }
+        saveUnmatchedItems(allowEmpty: true)
+        Task { await refreshNotifications() }
+    }
+
+    /// Hides an unmatched item permanently (it will not reappear
+    /// on the next sync).
+    func dismissUnmatched(_ item: UnmatchedStremioItem) {
+        var dismissed = UserDefaults.standard.stringArray(forKey: Self.dismissedUnmatchedKey) ?? []
+        if !dismissed.contains(item.id) {
+            dismissed.append(item.id)
+            UserDefaults.standard.set(dismissed, forKey: Self.dismissedUnmatchedKey)
+        }
+        unmatchedItems.removeAll { $0.id == item.id }
+        saveUnmatchedItems(allowEmpty: true)
     }
 
     private static func firstNonEmpty(_ values: String?...) -> String? {
@@ -896,114 +1644,155 @@ final class Store: ObservableObject {
         return nil
     }
 
-    /// Builds an entry for one Stremio library item, or nil when the
-    /// item is not anime. Metadata comes from TMDB when a key is saved,
-    /// otherwise from Cinemeta / the library item itself.
-    private func makeEntry(from item: StremioLibraryItem) async -> AnimeEntry? {
+    /// Builds an entry for one Stremio library item, or explains
+    /// why it could not be matched. Anime films (`type == "movie"`)
+    /// are imported as one-episode entries when confirmed anime.
+    private func makeOutcome(from item: StremioLibraryItem) async -> StremioItemOutcome {
         let stremioId = item.id
-        let isAnimeAddonId = stremioId.hasPrefix("kitsu:")
-            || stremioId.hasPrefix("mal:")
-            || stremioId.hasPrefix("anilist:")
-        let imdbId: String? = stremioId.hasPrefix("tt")
-            ? String(stremioId.split(separator: ":").first ?? "")
-            : nil
+        let isMovie = item.type == "movie"
+        let parsedId = StremioService.parseVideoId(stremioId)
+        var provider = ""
+        var providerItemId = ""
+        switch parsedId {
+        case .episode(let parsedProvider, let itemId, _, _):
+            provider = parsedProvider
+            providerItemId = itemId
+        case .movie(let parsedProvider, let itemId):
+            provider = parsedProvider
+            providerItemId = itemId
+        case nil:
+            break
+        }
+        let isAnimeAddonId = StremioService.isAnimeProvider(provider)
+        let imdbId: String? = provider == "imdb" ? providerItemId : nil
 
-        // Anime-addon ids carry the external id directly.
         var malId: Int?
         var anilistId: Int?
-        if stremioId.hasPrefix("mal:") {
-            malId = Int(stremioId.dropFirst("mal:".count).split(separator: ":").first ?? "")
-        }
-        if stremioId.hasPrefix("anilist:") {
-            anilistId = Int(stremioId.dropFirst("anilist:".count).split(separator: ":").first ?? "")
-        }
+        if provider == "mal" { malId = Int(providerItemId) }
+        if provider == "anilist" { anilistId = Int(providerItemId) }
 
         var cinemeta: CinemetaMeta?
         var tmdbShow: TMDBShow?
+        var tmdbMovie: TMDBMovie?
         var tmdbDetails: TMDBDetails?
         var isAnime = isAnimeAddonId
+        var metadataMissing = false
 
         if let imdbId, !imdbId.isEmpty {
-            cinemeta = try? await stremioService.fetchCinemeta(imdbId: imdbId)
+            cinemeta = try? await stremioService.fetchCinemeta(
+                imdbId: imdbId,
+                type: isMovie ? "movie" : "series"
+            )
             if cinemeta?.isJapaneseAnimation == true {
                 isAnime = true
             }
             if hasTMDBKey {
-                tmdbShow = try? await tmdbService.findByIMDb(apiKey: tmdbApiKey, imdbId: imdbId)
+                let find = try? await tmdbService.findByIMDb(apiKey: tmdbApiKey, imdbId: imdbId)
+                tmdbShow = find?.tvResults.first
+                tmdbMovie = find?.movieResults?.first
                 if let tmdbShow,
                    (tmdbShow.genreIds ?? []).contains(16),
                    tmdbShow.originalLanguage == "ja" {
                     isAnime = true
                 }
+                if let tmdbMovie,
+                   (tmdbMovie.genreIds ?? []).contains(16),
+                   tmdbMovie.originalLanguage == "ja" {
+                    isAnime = true
+                }
             }
-            guard isAnime else { return nil }
+            if cinemeta == nil, tmdbShow == nil, tmdbMovie == nil {
+                metadataMissing = true
+            }
+        }
 
-            if let tmdbShow, hasTMDBKey {
+        guard isAnime else {
+            if metadataMissing || imdbId == nil {
+                return .unmatched(UnmatchedStremioItem(
+                    id: stremioId,
+                    name: item.name ?? stremioId,
+                    type: item.type ?? "series",
+                    reason: metadataMissing
+                        ? "ما لقينا بياناته في Cinemeta/TMDB عشان نتأكد إنه أنمي"
+                        : "معرّفه (\(stremioId)) مو معروف عندنا",
+                    posterPath: item.poster,
+                    lastSeen: Date(),
+                    watchedEpisodes: StremioService.watchedEpisodeSet(
+                        state: item.state,
+                        totalEpisodes: isMovie ? 1 : 0,
+                        videos: [],
+                        isMovie: isMovie
+                    ).count,
+                    lastWatched: item.state?.lastWatchedDate
+                ))
+            }
+            return .nonAnime
+        }
+
+        if hasTMDBKey {
+            if isMovie, let tmdbMovie {
+                tmdbDetails = try? await tmdbService.movieDetails(apiKey: tmdbApiKey, id: tmdbMovie.id)
+            } else if let tmdbShow {
                 tmdbDetails = try? await tmdbService.details(apiKey: tmdbApiKey, id: tmdbShow.id)
             }
         }
 
-        // Anything that is neither an anime-addon id nor a confirmed
-        // Japanese-animation IMDb series is skipped.
-        guard isAnime else { return nil }
-
-        let videos = cinemeta?.regularVideos ?? []
-        let totalEpisodes = tmdbDetails?.numberOfEpisodes
-            ?? (videos.isEmpty ? 0 : videos.count)
-        let state = item.state
-        var watched = StremioService.watchedCount(
-            state: state,
-            totalEpisodes: totalEpisodes,
-            videos: videos
-        )
-
-        // Never let sync move progress backwards versus manual edits.
-        let probe = AnimeEntry(
-            tmdbId: tmdbShow?.id ?? tmdbDetails?.id,
-            imdbId: imdbId,
-            stremioId: stremioId,
-            title: item.name ?? ""
-        )
-        if let existingIndex = index(matching: probe) {
-            watched = max(watched, entries[existingIndex].watchedEpisodes)
-            if totalEpisodes > 0 {
-                watched = min(watched, totalEpisodes)
-            }
+        let videos = cinemeta?.videos ?? []
+        let seasons = tmdbDetails?.seasonInfos ?? []
+        let totalEpisodes: Int
+        if isMovie {
+            totalEpisodes = 1
+        } else if let number = tmdbDetails?.numberOfEpisodes, number > 0 {
+            totalEpisodes = number
+        } else {
+            totalEpisodes = cinemeta?.regularVideos.count ?? 0
         }
 
-        let lastWatched = state?.lastWatchedDate
+        let remoteSet = StremioService.watchedEpisodeSet(
+            state: item.state,
+            totalEpisodes: totalEpisodes,
+            videos: videos,
+            seasons: seasons,
+            isMovie: isMovie
+        )
+        let lastWatched = item.state?.lastWatchedDate
         let status: WatchStatus
-        if state?.flaggedWatched == true || (totalEpisodes > 0 && watched >= totalEpisodes) {
+        if item.state?.flaggedWatched == true
+            || (totalEpisodes > 0 && (1...totalEpisodes).allSatisfy { remoteSet.contains($0) }) {
             status = .completed
-        } else if watched > 0 || lastWatched != nil {
+        } else if !remoteSet.isEmpty || lastWatched != nil {
             status = .watching
         } else {
             status = .plan
         }
 
         let title = Self.firstNonEmpty(
-            tmdbDetails?.name, tmdbShow?.name, cinemeta?.name, item.name,
+            tmdbDetails?.displayTitle, tmdbShow?.name, tmdbMovie?.title,
+            cinemeta?.name, item.name,
             tmdbDetails?.originalName, tmdbShow?.originalName
         ) ?? "بدون عنوان"
         let originalTitle = Self.firstNonEmpty(
-            tmdbDetails?.originalName, tmdbShow?.originalName
+            tmdbDetails?.originalName, tmdbDetails?.originalTitle,
+            tmdbShow?.originalName, tmdbMovie?.originalTitle
         ) ?? ""
         let posterPath = Self.firstNonEmpty(
-            tmdbDetails?.posterPath, tmdbShow?.posterPath, cinemeta?.poster, item.poster
+            tmdbDetails?.posterPath, tmdbShow?.posterPath, tmdbMovie?.posterPath,
+            cinemeta?.poster, item.poster
         )
         let overview = Self.firstNonEmpty(
-            tmdbDetails?.overview, tmdbShow?.overview, cinemeta?.description
+            tmdbDetails?.overview, tmdbShow?.overview, tmdbMovie?.overview,
+            cinemeta?.description
         ) ?? ""
         var genres = TMDBService.genreNames(for: tmdbDetails?.genres)
         if genres.isEmpty {
-            genres = TMDBService.genreNames(for: tmdbShow?.genreIds)
+            genres = TMDBService.genreNames(for: tmdbShow?.genreIds ?? tmdbMovie?.genreIds)
         }
         if genres.isEmpty {
             genres = cinemeta?.genres ?? []
         }
 
         var entry = AnimeEntry(
-            tmdbId: tmdbDetails?.id ?? tmdbShow?.id,
+            tmdbId: tmdbDetails?.id ?? tmdbShow?.id ?? tmdbMovie?.id,
             imdbId: imdbId,
             stremioId: stremioId,
             title: title,
@@ -1011,16 +1800,36 @@ final class Store: ObservableObject {
             posterPath: posterPath,
             overview: overview,
             totalEpisodes: totalEpisodes,
-            watchedEpisodes: watched,
+            watchedEpisodes: remoteSet.count,
             status: status,
             genres: genres,
-            lastWatched: lastWatched
+            lastWatched: lastWatched,
+            watchedEpisodeNumbers: remoteSet.sorted(),
+            lastSyncedStremioEpisodeNumbers: remoteSet.sorted(),
+            lastStremioFingerprint: fingerprint(for: item),
+            seasons: seasons.isEmpty ? nil : seasons,
+            mediaKind: isMovie ? "movie" : "series",
+            firstAirYear: tmdbDetails?.firstAirYear ?? tmdbMovie?.releaseYear ?? cinemeta?.releaseYear,
+            englishTitle: tmdbDetails?.englishName
         )
         entry.anilistId = anilistId
         entry.malId = malId
-        if let tmdbDetails {
+        if let tmdbDetails, !isMovie {
             applyEpisodeInfo(tmdbDetails, to: &entry)
         }
-        return entry
+        if isMovie, let runtime = tmdbDetails?.runtime, runtime > 0 {
+            entry.episodeRuntimeMinutes = runtime
+        }
+        if entry.episodeRuntimeMinutes == nil,
+           let runtimeText = cinemeta?.runtime,
+           let minutes = Int(runtimeText.filter { $0.isNumber }),
+           minutes > 0, minutes < 600 {
+            entry.episodeRuntimeMinutes = minutes
+        }
+        if tmdbDetails == nil, let cinemeta {
+            Self.applyCinemetaNextEpisode(cinemeta, to: &entry)
+        }
+        entry.normalizeProgress()
+        return .entry(entry)
     }
 }
