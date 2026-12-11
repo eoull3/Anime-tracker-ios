@@ -690,27 +690,109 @@ struct ProfileView: View {
         .contentShape(Rectangle())
     }
 
-    // MARK: My list (the full list + discover now live in the profile)
+    // MARK: My list (distributed by status, entries inline)
 
     private var myListSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 18) {
             Text("قائمتي")
                 .font(.title3.bold())
-            VStack(spacing: 0) {
-                ForEach(Array(WatchStatus.allCases.enumerated()), id: \.element.id) { index, status in
-                    if index > 0 { Divider().padding(.leading, 64) }
-                    moreLink(title: status.label,
-                             subtitle: "\(store.visibleEntries.filter { $0.status == status }.count) عمل",
-                             icon: status.systemImage, color: status.color) {
-                        FullListView(onOpenSettings: { settingsRequested = true },
-                                     initialStatus: status)
+                .padding(.horizontal, 16)
+            ForEach(WatchStatus.allCases) { status in
+                statusListSection(status)
+            }
+        }
+    }
+
+    private func entries(for status: WatchStatus) -> [AnimeEntry] {
+        store.visibleEntries
+            .filter { $0.status == status }
+            .sorted {
+                let left = $0.lastWatched ?? .distantPast
+                let right = $1.lastWatched ?? .distantPast
+                if left != right { return left > right }
+                return $0.preferredTitle(language: store.titleLanguage)
+                    .localizedCaseInsensitiveCompare(
+                        $1.preferredTitle(language: store.titleLanguage)) == .orderedAscending
+            }
+    }
+
+    @ViewBuilder
+    private func statusListSection(_ status: WatchStatus) -> some View {
+        let items = entries(for: status)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: status.systemImage)
+                    .font(.headline)
+                    .foregroundColor(.white)
+                    .frame(width: 34, height: 34)
+                    .background(status.color, in: RoundedRectangle(cornerRadius: 10))
+                Text(status.label)
+                    .font(.headline)
+                Spacer()
+                Text("\(items.count) عمل")
+                    .font(.caption.bold())
+                    .foregroundColor(status.color)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(status.color.opacity(0.14), in: Capsule())
+            }
+            .padding(.horizontal, 16)
+
+            if items.isEmpty {
+                Text("ما فيه أعمال هنا للحين.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                    .padding(.horizontal, 16)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(items) { entry in
+                            statusEntryCard(entry, status: status)
+                        }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 2)
                 }
             }
-            .background(Color.secondary.opacity(0.08))
-            .cornerRadius(18)
         }
-        .padding(.horizontal, 16)
+    }
+
+    private func statusEntryCard(_ entry: AnimeEntry, status: WatchStatus) -> some View {
+        NavigationLink {
+            EntryDetailView(entry: entry)
+        } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                AnimePosterView(entry: entry, width: 104, height: 148)
+                    .overlay(alignment: .bottomLeading) {
+                        if entry.totalEpisodes > 0 {
+                            ProgressView(value: entry.progressFraction)
+                                .tint(status.color)
+                                .padding(6)
+                                .background(Color.black.opacity(0.45), in: Capsule())
+                                .padding(6)
+                        }
+                    }
+                Text(entry.preferredTitle(language: store.titleLanguage))
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(entry.totalEpisodes > 0
+                     ? "\(entry.watchedEpisodes) / \(entry.totalEpisodes) حلقة"
+                     : "\(entry.watchedEpisodes) حلقة")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(width: 104, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(entry.preferredTitle(language: store.titleLanguage))
     }
 
 }
