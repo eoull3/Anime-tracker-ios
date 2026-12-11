@@ -44,6 +44,9 @@
 		A100000000000000000000E9 /* SequelCheckService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000086 /* SequelCheckService.swift */; };
 		A100000000000000000000EA /* AppleSignInService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000087 /* AppleSignInService.swift */; };
 		A100000000000000000000EB /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000088 /* ProfileView.swift */; };
+		A100000000000000000000EE /* TranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000008B /* TranslationService.swift */; };
+		A100000000000000000000ED /* NewsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000008A /* NewsView.swift */; };
+		A100000000000000000000EC /* NewsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000089 /* NewsService.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -86,6 +89,9 @@
 		A10000000000000000000086 /* SequelCheckService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SequelCheckService.swift; sourceTree = "<group>"; };
 		A10000000000000000000087 /* AppleSignInService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSignInService.swift; sourceTree = "<group>"; };
 		A10000000000000000000088 /* ProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
+		A1000000000000000000008B /* TranslationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationService.swift; sourceTree = "<group>"; };
+		A1000000000000000000008A /* NewsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewsView.swift; sourceTree = "<group>"; };
+		A10000000000000000000089 /* NewsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewsService.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -146,6 +152,9 @@
 				A10000000000000000000086 /* SequelCheckService.swift */,
 				A10000000000000000000087 /* AppleSignInService.swift */,
 				A10000000000000000000088 /* ProfileView.swift */,
+				A1000000000000000000008B /* TranslationService.swift */,
+				A1000000000000000000008A /* NewsView.swift */,
+				A10000000000000000000089 /* NewsService.swift */,
 				A10000000000000000000075 /* Info.plist */,
 				A10000000000000000000007 /* Assets.xcassets */,
 			);
@@ -265,6 +274,9 @@
 				A100000000000000000000E2 /* EpisodeCatalogService.swift in Sources */,
 				A100000000000000000000EA /* AppleSignInService.swift in Sources */,
 				A100000000000000000000EB /* ProfileView.swift in Sources */,
+				A100000000000000000000EE /* TranslationService.swift in Sources */,
+				A100000000000000000000ED /* NewsView.swift in Sources */,
+				A100000000000000000000EC /* NewsService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -338,7 +350,7 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 16;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -371,7 +383,7 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 16;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;

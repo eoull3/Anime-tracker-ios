@@ -50,6 +50,12 @@ struct ContentView: View {
                     Label("الإعدادات", systemImage: "gearshape.fill")
                 }
                 .tag(4)
+
+            NewsView()
+                .tabItem {
+                    Label("الأخبار", systemImage: "newspaper.fill")
+                }
+                .tag(5)
         }
         .tint(Color(hex: store.accentColorHex) ?? Color.accentColor)
         .preferredColorScheme(colorScheme)

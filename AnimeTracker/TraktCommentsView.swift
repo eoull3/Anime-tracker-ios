@@ -152,7 +152,7 @@ struct TraktCommentsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Text("التعليقات من مجتمع Trakt وبالإنجليزية غالبًا. تعليقات الحرق مخفية افتراضيًا وتظهر بضغطة.")
+            Text("التعليقات من مجتمع Trakt وبالإنجليزية غالبًا، وزر «ترجم للعربية» يترجمها آليًا. تعليقات الحرق مخفية افتراضيًا وتظهر بضغطة، ولا تُترجم قبل كشفها.")
                 .font(.caption)
                 .foregroundColor(.secondary)
         }
@@ -192,11 +192,7 @@ struct TraktCommentsView: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                Text(comment.maskedText)
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .environment(\.layoutDirection, .leftToRight)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                TranslatableText(original: comment.maskedText)
             }
             HStack(spacing: 16) {
                 Button {

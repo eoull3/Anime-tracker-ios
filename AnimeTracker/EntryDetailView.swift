@@ -325,9 +325,10 @@ struct EntryDetailView: View {
                     Label("حاول جلب القصة", systemImage: "arrow.clockwise")
                 }
             } else {
-                Text(entry.overview)
-                    .font(.body)
-                    .lineLimit(storyExpanded ? nil : 4)
+                TranslatableText(
+                    original: entry.overview,
+                    font: .body,
+                    lineLimit: storyExpanded ? nil : 4)
                 if entry.overview.count > 180 {
                     Button(storyExpanded ? "طيّ القصة" : "اقرأ المزيد") {
                         withAnimation { storyExpanded.toggle() }
