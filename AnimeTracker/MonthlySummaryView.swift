@@ -1,30 +1,89 @@
 import SwiftUI
 
-// MARK: - Monthly summary data («وش تابعت هذا الشهر», Anitr 2.7)
+// MARK: - Monthly summary data («وش تابعت هذا الشهر», Anitr 2.7;
+// podium redesign in 2.8)
+
+/// One work on the monthly podium: how much of it was watched in
+/// the month, with its own known/unknown runtime split.
+struct MonthlyTopWork: Identifiable {
+    let id: UUID
+    let title: String
+    let posterURL: URL?
+    /// Episodes watched (series) or times watched (movie).
+    let count: Int
+    let knownMinutes: Int
+    let unknownRuntimeCount: Int
+    let isMovie: Bool
+
+    /// «٣ حلقات • ساعتان» / «شاهدته مرة • ساعة و٤٠ دقيقة», with an
+    /// explicit note when some/all runtimes are unknown.
+    var detailText: String {
+        let countText: String
+        if isMovie {
+            countText = count == 1 ? "شاهدته مرة وحدة" : "شاهدته \(count) مرات"
+        } else {
+            countText = count == 1 ? "حلقة وحدة" : "\(count) حلقة"
+        }
+        if knownMinutes > 0 {
+            var text = "\(countText) • \(MonthlySummaryData.formatMinutes(knownMinutes))"
+            if unknownRuntimeCount > 0 {
+                text += " (+ \(unknownRuntimeCount) بلا مدة معروفة)"
+            }
+            return text
+        }
+        return "\(countText) • المدة غير معروفة"
+    }
+}
 
 /// One month of watching, computed from the per-episode history.
 /// Historical imports are excluded (as in 2.3 stats) so importing
-/// a library never inflates the current month.
+/// a library never inflates the current month. Anime series and
+/// anime films are counted separately (Anitr 2.8 podium).
 struct MonthlySummaryData {
     let monthStart: Date
+    /// All watch events in the month (episodes + film watches).
     let episodes: Int
+    let animeEpisodes: Int
+    let movieWatches: Int
+    /// Known-runtime minutes, split by kind; total = anime + movie.
     let knownMinutes: Int
+    let animeMinutes: Int
+    let movieMinutes: Int
     let unknownRuntimeCount: Int
+    let animeUnknownRuntimeCount: Int
+    let movieUnknownRuntimeCount: Int
     let startedTitles: [String]
     let completedTitles: [String]
-    let topTitle: String?
-    let topTitleEpisodes: Int
+    /// Top 3 series / films of the month, most watched first.
+    let topAnime: [MonthlyTopWork]
+    let topMovies: [MonthlyTopWork]
     let activeDays: Int
     let longestStreakInMonth: Int
     let topGenre: String?
 
-    var hoursText: String {
-        if knownMinutes < 60 { return "\(knownMinutes) دقيقة" }
-        let hours = Double(knownMinutes) / 60
-        if hours.truncatingRemainder(dividingBy: 1) == 0 {
-            return "\(Int(hours)) ساعة"
+    var topTitle: String? { topAnime.first?.title }
+    var topTitleEpisodes: Int { topAnime.first?.count ?? 0 }
+
+    var hoursText: String { Self.formatMinutes(knownMinutes) }
+    var animeHoursText: String { Self.formatMinutes(animeMinutes) }
+    var movieHoursText: String { Self.formatMinutes(movieMinutes) }
+
+    /// Clear Arabic duration: «٤٥ دقيقة» / «ساعة» / «ساعتان» /
+    /// «٣ ساعات» / «ساعة و٢٠ دقيقة».
+    static func formatMinutes(_ minutes: Int) -> String {
+        if minutes <= 0 { return "٠ دقيقة" }
+        if minutes < 60 { return "\(minutes) دقيقة" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        let hoursText: String
+        switch hours {
+        case 1: hoursText = "ساعة"
+        case 2: hoursText = "ساعتان"
+        case 3...10: hoursText = "\(hours) ساعات"
+        default: hoursText = "\(hours) ساعة"
         }
-        return "\(String(format: "%.1f", hours)) ساعة"
+        if rest == 0 { return hoursText }
+        return "\(hoursText) و\(rest) دقيقة"
     }
 
     var monthTitle: String {
@@ -43,9 +102,12 @@ struct MonthlySummaryData {
         let calendar = Calendar.current
         guard let monthEnd = calendar.date(byAdding: .month, value: 1, to: monthStart) else {
             return MonthlySummaryData(
-                monthStart: monthStart, episodes: 0, knownMinutes: 0,
-                unknownRuntimeCount: 0, startedTitles: [], completedTitles: [],
-                topTitle: nil, topTitleEpisodes: 0, activeDays: 0,
+                monthStart: monthStart, episodes: 0, animeEpisodes: 0,
+                movieWatches: 0, knownMinutes: 0, animeMinutes: 0,
+                movieMinutes: 0, unknownRuntimeCount: 0,
+                animeUnknownRuntimeCount: 0, movieUnknownRuntimeCount: 0,
+                startedTitles: [], completedTitles: [],
+                topAnime: [], topMovies: [], activeDays: 0,
                 longestStreakInMonth: 0, topGenre: nil)
         }
         let entriesById = Dictionary(
@@ -54,27 +116,73 @@ struct MonthlySummaryData {
         let activity = store.watchEvents.filter { $0.isHistorical != true }
         let monthEvents = activity.filter { $0.date >= monthStart && $0.date < monthEnd }
 
-        var knownMinutes = 0
-        var unknownRuntime = 0
-        var perEntry: [UUID: Int] = [:]
+        // Per-work tallies, split into series vs films.
+        struct Tally {
+            var count = 0
+            var knownMinutes = 0
+            var unknownRuntime = 0
+        }
+        var tallies: [UUID: Tally] = [:]
         var genreCounts: [String: Int] = [:]
         var days = Set<Date>()
         for event in monthEvents {
-            perEntry[event.entryId, default: 0] += 1
-            days.insert(calendar.startOfDay(for: event.date))
+            var tally = tallies[event.entryId] ?? Tally()
+            tally.count += 1
             let minutes = event.durationMinutes
                 ?? entriesById[event.entryId]?.episodeRuntimeMinutes
             if let minutes, minutes > 0 {
-                knownMinutes += minutes
+                tally.knownMinutes += minutes
             } else {
-                unknownRuntime += 1
+                tally.unknownRuntime += 1
             }
+            tallies[event.entryId] = tally
+            days.insert(calendar.startOfDay(for: event.date))
             if let entry = entriesById[event.entryId] {
                 for genre in Set(entry.genres) where !genre.isEmpty {
                     genreCounts[genre, default: 0] += 1
                 }
             }
         }
+
+        var animeEpisodes = 0
+        var movieWatches = 0
+        var animeMinutes = 0
+        var movieMinutes = 0
+        var animeUnknown = 0
+        var movieUnknown = 0
+        var animeWorks: [MonthlyTopWork] = []
+        var movieWorks: [MonthlyTopWork] = []
+        for (entryId, tally) in tallies {
+            guard let entry = entriesById[entryId] else { continue }
+            let work = MonthlyTopWork(
+                id: entry.id,
+                title: entry.preferredTitle(language: store.titleLanguage),
+                posterURL: entry.posterURL,
+                count: tally.count,
+                knownMinutes: tally.knownMinutes,
+                unknownRuntimeCount: tally.unknownRuntime,
+                isMovie: entry.isMovie)
+            if entry.isMovie {
+                movieWatches += tally.count
+                movieMinutes += tally.knownMinutes
+                movieUnknown += tally.unknownRuntime
+                movieWorks.append(work)
+            } else {
+                animeEpisodes += tally.count
+                animeMinutes += tally.knownMinutes
+                animeUnknown += tally.unknownRuntime
+                animeWorks.append(work)
+            }
+        }
+        func podiumOrder(_ a: MonthlyTopWork, _ b: MonthlyTopWork) -> Bool {
+            if a.count != b.count { return a.count > b.count }
+            if a.knownMinutes != b.knownMinutes {
+                return a.knownMinutes > b.knownMinutes
+            }
+            return a.title < b.title
+        }
+        let topAnime = Array(animeWorks.sorted(by: podiumOrder).prefix(3))
+        let topMovies = Array(movieWorks.sorted(by: podiumOrder).prefix(3))
 
         // Started: first-ever activity event falls in this month.
         var firstEventByEntry: [UUID: Date] = [:]
@@ -88,8 +196,8 @@ struct MonthlySummaryData {
         var started: [String] = []
         for (entryId, firstDate) in firstEventByEntry
         where firstDate >= monthStart && firstDate < monthEnd {
-            if let title = entriesById[entryId]?.title {
-                started.append(title)
+            if let entry = entriesById[entryId] {
+                started.append(entry.preferredTitle(language: store.titleLanguage))
             }
         }
         started.sort()
@@ -102,13 +210,11 @@ struct MonthlySummaryData {
                 $0.entryId == entry.id && $0.episode == entry.totalEpisodes
             }
             if finishing {
-                completed.append(entry.title)
+                completed.append(entry.preferredTitle(language: store.titleLanguage))
             }
         }
         completed.sort()
 
-        let topPair = perEntry.max { $0.value < $1.value }
-        let topTitle = topPair.flatMap { entriesById[$0.key]?.title }
         let topGenre = genreCounts.max { $0.value < $1.value }?.key
 
         // Longest run of consecutive active days inside the month.
@@ -130,12 +236,18 @@ struct MonthlySummaryData {
         return MonthlySummaryData(
             monthStart: monthStart,
             episodes: monthEvents.count,
-            knownMinutes: knownMinutes,
-            unknownRuntimeCount: unknownRuntime,
+            animeEpisodes: animeEpisodes,
+            movieWatches: movieWatches,
+            knownMinutes: animeMinutes + movieMinutes,
+            animeMinutes: animeMinutes,
+            movieMinutes: movieMinutes,
+            unknownRuntimeCount: animeUnknown + movieUnknown,
+            animeUnknownRuntimeCount: animeUnknown,
+            movieUnknownRuntimeCount: movieUnknown,
             startedTitles: started,
             completedTitles: completed,
-            topTitle: topTitle,
-            topTitleEpisodes: topPair?.value ?? 0,
+            topAnime: topAnime,
+            topMovies: topMovies,
             activeDays: days.count,
             longestStreakInMonth: longest,
             topGenre: topGenre)
@@ -144,58 +256,195 @@ struct MonthlySummaryData {
     var shareText: String {
         var lines: [String] = []
         lines.append("وش تابعت في \(monthTitle) مع Anitr")
-        lines.append("الحلقات: \(episodes)")
-        lines.append("ساعات المشاهدة: \(hoursText)")
-        lines.append("أيام المشاهدة: \(activeDays)")
-        if let topTitle {
-            lines.append("أكثر أنمي تابعته: \(topTitle) (\(topTitleEpisodes) حلقة)")
+        lines.append("حلقات أنمي شاهدتها: \(animeEpisodes)")
+        lines.append("أفلام شاهدتها: \(movieWatches)")
+        lines.append("مجموع ساعات المشاهدة: \(hoursText) (أنمي \(animeHoursText) + أفلام \(movieHoursText))")
+        if unknownRuntimeCount > 0 {
+            lines.append("حلقات بلا مدة معروفة ما انحسبت في الساعات: \(unknownRuntimeCount)")
+        }
+        lines.append("أيام تابعت فيها: \(activeDays)")
+        if !topAnime.isEmpty {
+            lines.append("أكثر أنميات تابعتها:")
+            for (index, work) in topAnime.enumerated() {
+                lines.append("\(index + 1). \(work.title) — \(work.detailText)")
+            }
+        }
+        if !topMovies.isEmpty {
+            lines.append("أكثر أفلام شاهدتها:")
+            for (index, work) in topMovies.enumerated() {
+                lines.append("\(index + 1). \(work.title) — \(work.detailText)")
+            }
         }
         if !completedTitles.isEmpty {
-            lines.append("أكملت: \(completedTitles.joined(separator: "، "))")
+            lines.append("أنميات أكملتها: \(completedTitles.joined(separator: "، "))")
         }
         if !startedTitles.isEmpty {
-            lines.append("بدأت: \(startedTitles.joined(separator: "، "))")
+            lines.append("أنميات بدأتها: \(startedTitles.joined(separator: "، "))")
         }
         return lines.joined(separator: "\n")
+    }
+}
+
+// MARK: - Podium (الأول بالوسط، الثاني والثالث على الجانبين)
+
+/// Podium for the top 3 works: #1 large in the centre, #2 on the
+/// right and #3 on the left (RTL reading order), each with a rank
+/// badge, title, episode count and its own watching hours.
+struct MonthlyPodiumView: View {
+    let works: [MonthlyTopWork]
+    let accent: Color
+    /// Share-card rendering cannot load network posters, so the
+    /// card uses a coloured placeholder instead.
+    var loadPosters: Bool = true
+
+    var body: some View {
+        // In RTL the first HStack item sits on the right, so this
+        // order reads: الثاني (يمين) – الأول (وسط) – الثالث (يسار).
+        HStack(alignment: .bottom, spacing: 12) {
+            column(rank: 2)
+            column(rank: 1)
+            column(rank: 3)
+        }
+        .frame(maxWidth: .infinity)
+        .environment(\.layoutDirection, .rightToLeft)
+    }
+
+    @ViewBuilder
+    private func column(rank: Int) -> some View {
+        if rank - 1 < works.count {
+            let work = works[rank - 1]
+            let isFirst = rank == 1
+            VStack(spacing: 6) {
+                poster(for: work, rank: rank)
+                Text(work.title)
+                    .font(isFirst ? .headline : .subheadline.bold())
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(work.detailText)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, isFirst ? 0 : 34)
+        } else {
+            // Keep the winner centred when there are fewer than 3.
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: 1)
+        }
+    }
+
+    private func poster(for work: MonthlyTopWork, rank: Int) -> some View {
+        let isFirst = rank == 1
+        let width: CGFloat = isFirst ? 118 : 82
+        let height: CGFloat = isFirst ? 172 : 120
+        return ZStack(alignment: .topTrailing) {
+            Group {
+                if loadPosters, let url = work.posterURL {
+                    AsyncImage(url: url) { phase in
+                        if let image = phase.image {
+                            image
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            placeholder(for: work)
+                        }
+                    }
+                } else {
+                    placeholder(for: work)
+                }
+            }
+            .frame(width: width, height: height)
+            .clipped()
+            .cornerRadius(14)
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(isFirst ? accent : Color.secondary.opacity(0.35),
+                            lineWidth: isFirst ? 2.5 : 1))
+
+            Text("\(rank)")
+                .font(isFirst ? .title3.bold() : .headline.bold())
+                .foregroundColor(.white)
+                .frame(width: isFirst ? 34 : 28, height: isFirst ? 34 : 28)
+                .background(rankColor(rank))
+                .clipShape(Circle())
+                .offset(x: 8, y: -8)
+        }
+    }
+
+    private func placeholder(for work: MonthlyTopWork) -> some View {
+        ZStack {
+            accent.opacity(0.18)
+            Image(systemName: work.isMovie ? "film.fill" : "play.rectangle.fill")
+                .font(.title)
+                .foregroundColor(accent)
+        }
+    }
+
+    private func rankColor(_ rank: Int) -> Color {
+        switch rank {
+        case 1: return Color(red: 0.85, green: 0.64, blue: 0.10) // ذهبي
+        case 2: return Color(red: 0.55, green: 0.58, blue: 0.62) // فضي
+        default: return Color(red: 0.72, green: 0.45, blue: 0.20) // برونزي
+        }
     }
 }
 
 // MARK: - Shareable card
 
 /// The summary as a designed card; rendered to an image for
-/// sharing with ImageRenderer.
+/// sharing with ImageRenderer. Same podium spirit as the screen.
 struct MonthlySummaryCard: View {
     let summary: MonthlySummaryData
     let accent: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             Label("وش تابعت في \(summary.monthTitle)", systemImage: "calendar.badge.checkmark")
                 .font(.title3.bold())
                 .foregroundColor(accent)
 
-            HStack(spacing: 18) {
-                metric(value: "\(summary.episodes)", label: "حلقة")
-                metric(value: summary.hoursText, label: "مشاهدة")
-                metric(value: "\(summary.activeDays)", label: "يوم مشاهدة")
+            if !summary.topAnime.isEmpty {
+                Text("أكثر أنميات تابعتها")
+                    .font(.headline)
+                MonthlyPodiumView(works: summary.topAnime, accent: accent,
+                                  loadPosters: false)
+            }
+            if !summary.topMovies.isEmpty {
+                Text("أكثر أفلام شاهدتها")
+                    .font(.headline)
+                MonthlyPodiumView(works: summary.topMovies, accent: accent,
+                                  loadPosters: false)
             }
 
-            if let topTitle = summary.topTitle {
-                Label(
-                    "أكثر أنمي: \(topTitle) (\(summary.topTitleEpisodes) حلقة)",
-                    systemImage: "flame.fill")
-                    .font(.subheadline.weight(.semibold))
+            VStack(alignment: .leading, spacing: 6) {
+                metricRow(label: "حلقات أنمي شاهدتها",
+                          value: "\(summary.animeEpisodes)")
+                metricRow(label: "أفلام شاهدتها",
+                          value: "\(summary.movieWatches)")
+                metricRow(label: "مجموع ساعات المشاهدة",
+                          value: summary.hoursText)
+                metricRow(label: "منها ساعات الأنمي",
+                          value: summary.animeHoursText)
+                metricRow(label: "منها ساعات الأفلام",
+                          value: summary.movieHoursText)
+                metricRow(label: "أيام تابعت فيها",
+                          value: "\(summary.activeDays)")
             }
+
             if !summary.completedTitles.isEmpty {
                 Label(
-                    "أكملت: \(summary.completedTitles.joined(separator: "، "))",
+                    "أنميات أكملتها: \(summary.completedTitles.joined(separator: "، "))",
                     systemImage: "checkmark.seal.fill")
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !summary.startedTitles.isEmpty {
                 Label(
-                    "بدأت: \(summary.startedTitles.joined(separator: "، "))",
+                    "أنميات بدأتها: \(summary.startedTitles.joined(separator: "، "))",
                     systemImage: "play.circle.fill")
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
@@ -210,13 +459,14 @@ struct MonthlySummaryCard: View {
         .cornerRadius(20)
     }
 
-    private func metric(value: String, label: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.title2.bold())
+    private func metricRow(label: String, value: String) -> some View {
+        HStack {
             Text(label)
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundColor(.secondary)
+            Spacer()
+            Text(value)
+                .font(.subheadline.bold())
         }
     }
 }
@@ -248,10 +498,12 @@ struct MonthlySummaryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 monthPicker
-                MonthlySummaryCard(summary: summary, accent: accent)
+                animePodiumSection
+                moviePodiumSection
+                hoursSection
                 detailsSection
                 shareSection
-                Text("الأرقام من سجل حلقاتك، والحلقات المستوردة تاريخيًا ما تنحسب في نشاط الشهر. الساعات من مدة الحلقة المعروفة فقط.")
+                Text("الأرقام من سجل مشاهدتك، والحلقات المستوردة تاريخيًا ما تنحسب في نشاط الشهر. الساعات محسوبة من مدة الحلقة أو الفيلم المعروفة فقط، وأي حلقة بلا مدة معروفة تنذكر بعددها ولا تدخل في الساعات.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -286,33 +538,112 @@ struct MonthlySummaryView: View {
         }
     }
 
-    private var detailsSection: some View {
+    private var animePodiumSection: some View {
         VStack(alignment: .leading, spacing: 12) {
+            Label("أكثر أنميات تابعتها هذا الشهر", systemImage: "flame.fill")
+                .font(.headline)
+                .foregroundColor(accent)
+            if summary.topAnime.isEmpty {
+                Text("ما سجلنا حلقات أنمي في هذا الشهر. شاهد حلقة وبتلقى أكثر أنمياتك هنا.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            } else {
+                MonthlyPodiumView(works: summary.topAnime, accent: accent)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color.secondary.opacity(0.10))
+        .cornerRadius(18)
+    }
+
+    private var moviePodiumSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("أكثر أفلام شاهدتها هذا الشهر", systemImage: "film.fill")
+                .font(.headline)
+                .foregroundColor(accent)
+            if summary.topMovies.isEmpty {
+                Text("ما شاهدت أفلام أنمي مسجلة في هذا الشهر.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            } else {
+                MonthlyPodiumView(works: summary.topMovies, accent: accent)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color.secondary.opacity(0.10))
+        .cornerRadius(18)
+    }
+
+    /// Hours, split clearly: total = anime hours + movie hours,
+    /// plus what could not be counted for lack of a known runtime.
+    private var hoursSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("ساعات المشاهدة مقسمة", systemImage: "clock.fill")
+                .font(.headline)
+                .foregroundColor(accent)
             detailRow(
-                icon: "play.rectangle.fill",
-                title: "حلقات شاهدتها",
-                value: "\(summary.episodes)")
-            detailRow(
-                icon: "clock.fill",
-                title: summary.unknownRuntimeCount > 0
-                    ? "ساعات معروفة المدة (و\(summary.unknownRuntimeCount) حلقة بلا مدة)"
-                    : "ساعات المشاهدة",
+                icon: "sum",
+                title: "مجموع ساعات المشاهدة",
                 value: summary.hoursText)
             detailRow(
+                icon: "play.rectangle.fill",
+                title: "منها ساعات الأنمي (\(summary.animeEpisodes) حلقة)",
+                value: summary.animeHoursText)
+            detailRow(
+                icon: "film.fill",
+                title: "منها ساعات الأفلام (\(summary.movieWatches) فيلم)",
+                value: summary.movieHoursText)
+            if summary.unknownRuntimeCount > 0 {
+                detailRow(
+                    icon: "questionmark.circle.fill",
+                    title: "حلقات وأفلام بلا مدة معروفة (ما انحسبت في الساعات)",
+                    value: "\(summary.unknownRuntimeCount)")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color.secondary.opacity(0.10))
+        .cornerRadius(18)
+    }
+
+    private var detailsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("تفاصيل الشهر", systemImage: "list.bullet.rectangle.fill")
+                .font(.headline)
+                .foregroundColor(accent)
+            detailRow(
+                icon: "play.rectangle.fill",
+                title: "حلقات أنمي شاهدتها",
+                value: "\(summary.animeEpisodes)")
+            detailRow(
+                icon: "film.fill",
+                title: "أفلام شاهدتها",
+                value: "\(summary.movieWatches)")
+            detailRow(
                 icon: "calendar",
-                title: "أيام شاهدت فيها",
+                title: "أيام تابعت فيها",
                 value: "\(summary.activeDays)")
             detailRow(
                 icon: "bolt.fill",
-                title: "أطول سلسلة أيام في الشهر",
+                title: "أطول سلسلة أيام متتالية تابعت فيها",
                 value: "\(summary.longestStreakInMonth)")
             if let topGenre = summary.topGenre {
-                detailRow(icon: "theatermasks.fill", title: "أكثر نوع تابعته", value: topGenre)
+                detailRow(icon: "theatermasks.fill",
+                          title: "أكثر نوع تابعته", value: topGenre)
             }
-            if summary.episodes == 0 {
-                Text("ما سجلنا مشاهدات في هذا الشهر. شاهد حلقة وبتلقى ملخصك هنا.")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
+            if !summary.startedTitles.isEmpty {
+                detailRow(
+                    icon: "play.circle.fill",
+                    title: "أنميات بدأتها هذا الشهر",
+                    value: summary.startedTitles.joined(separator: "، "))
+            }
+            if !summary.completedTitles.isEmpty {
+                detailRow(
+                    icon: "checkmark.seal.fill",
+                    title: "أنميات أكملتها هذا الشهر",
+                    value: summary.completedTitles.joined(separator: "، "))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -328,9 +659,12 @@ struct MonthlySummaryView: View {
                 .frame(width: 26)
             Text(title)
                 .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
             Text(value)
                 .font(.subheadline.bold())
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -409,7 +743,7 @@ struct MonthlySummaryHomeCard: View {
                     Text("وش تابعت هذا الشهر")
                         .font(.headline)
                         .foregroundColor(.primary)
-                    Text("\(summary.episodes) حلقة • \(summary.hoursText) • \(summary.activeDays) يوم مشاهدة")
+                    Text("\(summary.animeEpisodes) حلقة أنمي • \(summary.movieWatches) فيلم • \(summary.hoursText) مشاهدة")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
