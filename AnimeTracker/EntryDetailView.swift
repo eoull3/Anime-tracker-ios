@@ -20,7 +20,7 @@ struct EntryDetailView: View {
     /// Everything that used to make the page long now lives in
     /// sheets / the ••• menu instead of inline sections.
     private enum DetailSheet: String, Identifiable {
-        case match, manage, comments
+        case match, manage, comments, episodes, info
         var id: String { rawValue }
     }
 
@@ -34,9 +34,7 @@ struct EntryDetailView: View {
             nextEpisodeSection
             storySection
             whereToWatchSection
-            workInfoSection
-            EpisodeCardsSection(entry: entry)
-            commentsSection
+            shortcutsSection
         }
         .navigationTitle(entry.preferredTitle(language: store.titleLanguage))
         .navigationBarTitleDisplayMode(.inline)
@@ -92,6 +90,33 @@ struct EntryDetailView: View {
                 }
             case .manage:
                 manageSheet
+            case .episodes:
+                NavigationStack {
+                    Form {
+                        EpisodeCardsSection(entry: entry)
+                    }
+                    .navigationTitle("الحلقات")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("تم") { activeSheet = nil }
+                        }
+                    }
+                }
+            case .info:
+                NavigationStack {
+                    Form {
+                        storySection
+                        workInfoSection
+                    }
+                    .navigationTitle("معلومات العمل")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("تم") { activeSheet = nil }
+                        }
+                    }
+                }
             case .comments:
                 NavigationStack {
                     Form {
@@ -133,14 +158,36 @@ struct EntryDetailView: View {
 
     // MARK: - Compact page pieces
 
-    private var commentsSection: some View {
+    /// Three short buttons replace the long sections that used to
+    /// sit under the story (episodes, work info, comments).
+    private var shortcutsSection: some View {
         Section {
-            Button {
-                activeSheet = .comments
-            } label: {
-                Label("التعليقات", systemImage: "bubble.left.and.bubble.right")
+            HStack(spacing: 8) {
+                shortcutButton("الحلقات", icon: "list.bullet.rectangle", sheet: .episodes)
+                shortcutButton("المعلومات", icon: "info.circle", sheet: .info)
+                shortcutButton("التعليقات", icon: "bubble.left.and.bubble.right", sheet: .comments)
             }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
         }
+    }
+
+    private func shortcutButton(_ title: String, icon: String, sheet: DetailSheet) -> some View {
+        Button {
+            activeSheet = sheet
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.title3)
+                Text(title)
+                    .font(.caption.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(Color.secondary.opacity(0.14))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
     }
 
     private var manageSheet: some View {
@@ -413,8 +460,8 @@ struct EntryDetailView: View {
                 TranslatableText(
                     original: entry.overview,
                     font: .body,
-                    lineLimit: storyExpanded ? nil : 4)
-                if entry.overview.count > 180 {
+                    lineLimit: storyExpanded ? nil : 3)
+                if entry.overview.count > 120 {
                     Button(storyExpanded ? "طيّ القصة" : "اقرأ المزيد") {
                         withAnimation { storyExpanded.toggle() }
                     }
@@ -622,29 +669,13 @@ struct EntryDetailView: View {
         providersLoaded = true
     }
 
+    @ViewBuilder
     private var whereToWatchSection: some View {
-        Section("وين تشاهده") {
-            StremioPlayButton(entry: entry, compact: true)
-
-            if providersLoading {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("ندور منصات العرض في منطقتك…")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                }
-            } else if let providers, !providers.isEmpty {
-                // Only subscription / free / ads logos. Rent, buy and
-                // the long explanations live behind the TMDB link.
+        if let providers, !providers.isEmpty {
+            Section("وين تشاهده") {
                 providerGroup(title: "اشتراك", providers: providers.flatrate)
                 providerGroup(title: "مجاني", providers: providers.free)
                 providerGroup(title: "مع إعلانات", providers: providers.ads)
-                if let link = providers.link, let url = URL(string: link) {
-                    Link(destination: url) {
-                        Label("كل خيارات العرض", systemImage: "arrow.up.forward.square")
-                            .font(.footnote.bold())
-                    }
-                }
             }
         }
     }
@@ -716,19 +747,16 @@ struct EntryDetailView: View {
             if entry.isFinished {
                 Label("أنهيت كل الحلقات 🎉", systemImage: "checkmark.seal.fill")
                     .foregroundColor(.green)
-                StremioPlayButton(entry: entry)
             } else {
-                HStack {
-                    Label("الحلقة التالية", systemImage: "play.circle.fill")
-                        .foregroundColor(Color.accentColor)
-                    Spacer()
-                    Text("\(entry.nextEpisodeToWatch ?? 0)")
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("الحلقة التالية: \(entry.nextEpisodeToWatch ?? 0)",
+                          systemImage: "play.circle.fill")
                         .font(.headline)
+                        .foregroundColor(Color.accentColor)
+                    Text(nextEpisodeStatusText)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
-                Text(nextEpisodeStatusText)
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                StremioPlayButton(entry: entry)
                 if let reason = store.incrementBlockReason(for: entry) {
                     Label(reason, systemImage: "checkmark.circle")
                         .font(.footnote)

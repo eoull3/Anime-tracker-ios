@@ -697,31 +697,22 @@ struct ProfileView: View {
             Text("قائمتي")
                 .font(.title3.bold())
             VStack(spacing: 0) {
-                moreLink(title: "كل قائمتي",
-                         subtitle: "\(store.visibleEntries.count) عمل • بحث وفلاتر وترتيب",
-                         icon: "play.rectangle.fill", color: Color.accentColor) {
-                    FullListView(onOpenSettings: { settingsRequested = true })
+                ForEach(Array(WatchStatus.allCases.enumerated()), id: \.element.id) { index, status in
+                    if index > 0 { Divider().padding(.leading, 64) }
+                    moreLink(title: status.label,
+                             subtitle: "\(store.visibleEntries.filter { $0.status == status }.count) عمل",
+                             icon: status.systemImage, color: status.color) {
+                        FullListView(onOpenSettings: { settingsRequested = true },
+                                     initialStatus: status)
+                    }
                 }
-                Divider().padding(.leading, 64)
-                Button {
-                    showingDiscover = true
-                } label: {
-                    moreRowLabel(title: "اكتشف وأضف أنمي",
-                                 subtitle: "ابحث وتصفح الأكثر رواجًا",
-                                 icon: "plus.magnifyingglass", color: .green,
-                                 chevron: nil)
-                }
-                .buttonStyle(.plain)
             }
             .background(Color.secondary.opacity(0.08))
             .cornerRadius(18)
         }
         .padding(.horizontal, 16)
-        .sheet(isPresented: $showingDiscover) {
-            DiscoverView(onOpenSettings: { settingsRequested = true })
-                .environmentObject(store)
-        }
     }
+
 }
 
 // MARK: - Edit profile

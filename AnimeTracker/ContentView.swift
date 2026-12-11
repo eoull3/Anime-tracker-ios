@@ -42,9 +42,9 @@ struct ContentView: View {
                 }
                 .tag(0)
 
-            MyListView()
+            DiscoverView(onOpenSettings: { selectedTab = 4; settingsRequested = true }, embedded: true)
                 .tabItem {
-                    Label("المتابعة", systemImage: "play.rectangle.fill")
+                    Label("بحث", systemImage: "magnifyingglass")
                 }
                 .tag(1)
 

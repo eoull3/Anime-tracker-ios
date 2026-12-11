@@ -11,6 +11,7 @@ struct DiscoverView: View {
     /// Optional: jump to Settings (e.g. to add the TMDB key).
     /// The caller owns tab selection; this view assumes no tab.
     var onOpenSettings: (() -> Void)? = nil
+    var embedded: Bool = false
 
     @State private var shows: [TMDBShow] = []
     @State private var searchText = ""
@@ -37,11 +38,13 @@ struct DiscoverView: View {
             }
             .navigationTitle("اكتشف أنمي")
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Label("إغلاق", systemImage: "xmark.circle.fill")
+                if !embedded {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Label("إغلاق", systemImage: "xmark.circle.fill")
+                        }
                     }
                 }
             }

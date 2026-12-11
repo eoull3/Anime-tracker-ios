@@ -49,6 +49,7 @@ struct FullListView: View {
     @EnvironmentObject private var store: Store
     /// Optional: jump to Settings (passed through to Discover).
     var onOpenSettings: (() -> Void)? = nil
+    var initialStatus: WatchStatus? = nil
     @State private var searchText = ""
     @State private var filter: ListFilter = .all
     @State private var sort: ListSort = .recent
@@ -135,7 +136,8 @@ struct FullListView: View {
                 listContent
             }
         }
-        .navigationTitle("قائمتي")
+        .navigationTitle(initialStatus?.label ?? "قائمتي")
+        .onAppear { if let initialStatus { filter = .status(initialStatus) } }
         .searchable(text: $searchText, prompt: "ابحث في قائمتك")
         .sheet(isPresented: $showingDiscover) {
             DiscoverView(onOpenSettings: onOpenSettings)
@@ -545,9 +547,6 @@ private struct ContinueCard: View {
                         Text(reason)
                             .font(.caption)
                             .foregroundColor(.secondary)
-                    }
-                    if !isFinished {
-                        StremioPlayButton(entry: entry)
                     }
                     Button {
                         store.incrementEpisode(entry)
