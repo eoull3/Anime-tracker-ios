@@ -100,6 +100,8 @@ struct EpisodeCardsSection: View {
                     episode: episode,
                     catalog: catalog)
                     .environmentObject(store)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
             }
         }
     }
@@ -550,6 +552,10 @@ struct EpisodeDetailSheet: View {
     @State private var imdbRating: String?
     @State private var traktCommentCount: Int?
     @State private var showingComments = false
+    @State private var arabicOverview: String?
+    @State private var showingArabicOverview = false
+    @State private var translateNote: String?
+    @State private var translating = false
 
     init(entry: AnimeEntry, episode: EpisodeInfo, catalog: EpisodeCatalog) {
         self.entry = entry
@@ -589,41 +595,41 @@ struct EpisodeDetailSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        // Full-bleed episode page (Anitr 3.0, user's reference):
+        // big still with gradient + circular close/options,
+        // work title in accent caps, big episode title over the
+        // gradient, meta + rating badges, overview with a
+        // translate action, wide mark button, prev/next cards,
+        // where-to-watch, and a floating comments pill.
+        ZStack(alignment: .bottom) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 18) {
                     hero
-                    titleBlock
-                    ratingsRow
-                    overviewBlock
-                    markButton
-                    StremioEpisodePlayButton(
-                        entry: liveEntry,
-                        season: episode.season,
-                        episodeInSeason: episode.episodeInSeason,
-                        absolute: episode.absolute)
-                    prevNextRow
-                    whereToWatch
-                    commentsButton
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 28)
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundColor(.secondary)
+                    VStack(alignment: .leading, spacing: 18) {
+                        ratingsRow
+                        overviewBlock
+                        markButton
+                        StremioEpisodePlayButton(
+                            entry: liveEntry,
+                            season: episode.season,
+                            episodeInSeason: episode.episodeInSeason,
+                            absolute: episode.absolute)
+                        prevNextRow
+                        whereToWatch
                     }
-                    .accessibilityLabel("إغلاق")
+                    .padding(.horizontal, 16)
                 }
+                .padding(.bottom, 110)
             }
+            commentsPill
+                .padding(.bottom, 18)
         }
+        .background(Color(.systemBackground))
         .task(id: episode.id) {
             revealed = false
+            arabicOverview = nil
+            showingArabicOverview = false
+            translateNote = nil
             await loadExtras()
         }
         .sheet(isPresented: $showingComments) {
@@ -653,65 +659,130 @@ struct EpisodeDetailSheet: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 220)
+            .frame(height: 360)
             .clipped()
             .blur(radius: shielded ? 18 : 0)
 
             LinearGradient(
-                colors: [.clear, Color.black.opacity(0.55)],
-                startPoint: .center,
+                colors: [
+                    Color.black.opacity(0.35), .clear,
+                    Color.black.opacity(0.45), Color.black.opacity(0.88)
+                ],
+                startPoint: .top,
                 endPoint: .bottom)
+            .frame(height: 360)
 
-            if shielded {
-                Button {
-                    revealed = true
-                } label: {
-                    Label("صورة ونبذة مخفيتان بدرع الحرق — اضغط للكشف",
-                          systemImage: "eye.slash.fill")
-                        .font(.footnote.bold())
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(Color.black.opacity(0.55), in: Capsule())
+            VStack(spacing: 0) {
+                HStack {
+                    Menu {
+                        if let absolute = episode.absolute {
+                            Button {
+                                store.toggleEpisode(liveEntry, episode: absolute)
+                            } label: {
+                                Label(
+                                    watched
+                                        ? "إلغاء علامة المشاهدة"
+                                        : "وضع علامة مشاهدة على الحلقة",
+                                    systemImage: watched
+                                        ? "xmark.circle" : "checkmark.circle")
+                            }
+                        }
+                        ShareLink(item: shareText) {
+                            Label("مشاركة الحلقة", systemImage: "square.and.arrow.up")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.headline.bold())
+                            .foregroundColor(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Color.black.opacity(0.35), in: Circle())
+                    }
+                    .accessibilityLabel("خيارات الحلقة")
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.headline.bold())
+                            .foregroundColor(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Color.black.opacity(0.35), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("إغلاق")
                 }
-                .buttonStyle(.plain)
-                .padding(14)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+
+                Spacer()
+
+                if shielded {
+                    Button {
+                        revealed = true
+                    } label: {
+                        Label("صورة ونبذة مخفيتان بدرع الحرق — اضغط للكشف",
+                              systemImage: "eye.slash.fill")
+                            .font(.footnote.bold())
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(Color.black.opacity(0.55), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 10)
+                }
+
+                titleBlock
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
             }
+            .frame(height: 360)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .padding(.top, 8)
+    }
+
+    private var shareText: String {
+        let work = liveEntry.preferredTitle(language: store.titleLanguage)
+        let title = episode.title ?? "الحلقة \(episode.episodeInSeason)"
+        return "\(work) — \(String(format: "S%02d • E%02d", episode.season, episode.episodeInSeason)) \(title)"
     }
 
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(liveEntry.title.uppercased())
-                .font(.subheadline.bold())
-                .foregroundColor(Color.accentColor)
-                .lineLimit(1)
+            HStack(spacing: 4) {
+                Text(liveEntry.preferredTitle(
+                    language: store.titleLanguage).uppercased())
+                    .font(.subheadline.bold())
+                    .foregroundColor(Color.accentColor)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.caption.bold())
+                    .foregroundColor(Color.accentColor)
+            }
             Text(shielded
                 ? "الحلقة \(episode.episodeInSeason)"
                 : (episode.title ?? "الحلقة \(episode.episodeInSeason)"))
-                .font(.title.bold())
+                .font(.largeTitle.bold())
+                .foregroundColor(.white)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(metaLine)
-                .font(.subheadline)
-                .foregroundColor(.secondary)
+            HStack(spacing: 6) {
+                Text(String(format: "S%02d • E%02d",
+                            episode.season, episode.episodeInSeason))
+                if let airDate = episode.airDate {
+                    Text("•")
+                    Image(systemName: "calendar")
+                        .font(.caption)
+                    Text(EpisodeCardsSection.dateFormatter.string(from: airDate))
+                }
+                if let runtime = episode.runtimeMinutes
+                    ?? liveEntry.episodeRuntimeMinutes, runtime > 0 {
+                    Text("• \(runtime) د")
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundColor(.white.opacity(0.85))
         }
-    }
-
-    private var metaLine: String {
-        var parts: [String] = [
-            String(format: "S%02d", episode.season),
-            String(format: "E%02d", episode.episodeInSeason)
-        ]
-        if let airDate = episode.airDate {
-            parts.append(EpisodeCardsSection.dateFormatter.string(from: airDate))
-        }
-        if let runtime = episode.runtimeMinutes ?? liveEntry.episodeRuntimeMinutes,
-           runtime > 0 {
-            parts.append("\(runtime) د")
-        }
-        return parts.joined(separator: " • ")
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     /// Real ratings only: TMDB episode vote, IMDb/AniList work
@@ -724,7 +795,20 @@ struct EpisodeDetailSheet: View {
             || anilistScore != nil
             || liveEntry.rating > 0
         if hasAny {
-            HStack(spacing: 16) {
+            HStack(spacing: 14) {
+                if let rating = episode.tmdbRating, rating > 0 {
+                    HStack(spacing: 4) {
+                        Image(systemName: "star.fill")
+                            .foregroundColor(.yellow)
+                        Text(String(format: "%.1f", rating / 2))
+                            .font(.subheadline.bold())
+                        if let count = episode.tmdbVoteCount {
+                            Text("(\(count))")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
                 if let rating = episode.tmdbRating, rating > 0 {
                     ratingBadge(
                         label: "TMDB",
@@ -753,9 +837,16 @@ struct EpisodeDetailSheet: View {
 
     private func ratingBadge(label: String, value: String, detail: String?) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: "star.fill")
-                .foregroundColor(.yellow)
-                .font(.caption)
+            Text(label)
+                .font(.caption2.bold())
+                .foregroundColor(label == "IMDb" ? .black : .white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(
+                    label == "IMDb" ? Color.yellow
+                        : label == "AniList" ? Color.pink
+                        : Color.accentColor,
+                    in: RoundedRectangle(cornerRadius: 4))
             Text(value)
                 .font(.subheadline.bold())
             if let detail {
@@ -763,9 +854,6 @@ struct EpisodeDetailSheet: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
-            Text(label)
-                .font(.caption2.bold())
-                .foregroundColor(.secondary)
         }
     }
 
@@ -776,13 +864,72 @@ struct EpisodeDetailSheet: View {
                 .font(.subheadline)
                 .foregroundColor(.secondary)
         } else if let overview = episode.overview {
-            Text(overview)
-                .font(.body)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(showingArabicOverview
+                    ? (arabicOverview ?? overview) : overview)
+                    .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !AnimeEntry.looksArabic(overview) {
+                    Button {
+                        Task { await toggleArabicOverview() }
+                    } label: {
+                        if translating {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                Text("نجيب الترجمة…")
+                            }
+                            .font(.subheadline.weight(.semibold))
+                        } else {
+                            Text(showingArabicOverview ? "الأصل" : "ترجمة")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                    }
+                    .disabled(translating)
+                }
+                if let translateNote {
+                    Text(translateNote)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
         } else {
             Text("ما عندنا نبذة لهذه الحلقة من TMDB أو Cinemeta.")
                 .font(.subheadline)
                 .foregroundColor(.secondary)
+        }
+    }
+
+    /// «ترجمة»: Arabic episode overview from TMDB ar-SA when it
+    /// exists. No machine-translation service is bundled, so a
+    /// missing Arabic overview is reported honestly.
+    private func toggleArabicOverview() async {
+        if showingArabicOverview {
+            showingArabicOverview = false
+            return
+        }
+        if arabicOverview != nil {
+            showingArabicOverview = true
+            return
+        }
+        guard store.hasTMDBKey, let tmdbId = liveEntry.tmdbId else {
+            translateNote = "الترجمة تحتاج مفتاح TMDB وربط العمل به."
+            return
+        }
+        translating = true
+        defer { translating = false }
+        let details = try? await TMDBService().seasonDetails(
+            apiKey: store.tmdbApiKey, id: tmdbId,
+            season: episode.season, language: "ar-SA")
+        let arabic = (details?.episodes ?? [])
+            .first { $0.episodeNumber == episode.episodeInSeason }?
+            .overview?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let arabic, !arabic.isEmpty, AnimeEntry.looksArabic(arabic) {
+            arabicOverview = arabic
+            showingArabicOverview = true
+            translateNote = nil
+        } else {
+            translateNote = "ما توفرت نبذة عربية لهذه الحلقة في TMDB."
         }
     }
 
@@ -814,8 +961,8 @@ struct EpisodeDetailSheet: View {
 
     private var prevNextRow: some View {
         HStack(spacing: 12) {
-            navCard(title: "السابق", target: previousEpisode, isNext: false)
             navCard(title: "التالي", target: nextEpisode, isNext: true)
+            navCard(title: "السابق", target: previousEpisode, isNext: false)
         }
     }
 
@@ -960,27 +1107,36 @@ struct EpisodeDetailSheet: View {
         }
     }
 
-    private var commentsButton: some View {
+    private var commentsPill: some View {
         Button {
             showingComments = true
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: "text.bubble.fill")
+                AsyncImage(url: liveEntry.posterURL) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().scaledToFill()
+                    case .failure, .empty:
+                        Image(systemName: "text.bubble.fill")
+                            .foregroundColor(Color.accentColor)
+                    @unknown default:
+                        Image(systemName: "text.bubble.fill")
+                            .foregroundColor(Color.accentColor)
+                    }
+                }
+                .frame(width: 34, height: 34)
+                .clipShape(Circle())
                 Text(traktCommentCount.map { "التعليقات (\($0))" } ?? "التعليقات")
                     .font(.headline)
-                Text("Trakt")
-                    .font(.caption.bold())
-                    .foregroundColor(.secondary)
-                Spacer()
-                Image(systemName: "chevron.left")
-                    .font(.caption.bold())
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.primary)
             }
-            .padding(16)
-            .background(Color.secondary.opacity(0.12))
-            .cornerRadius(16)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .background(Color.secondary.opacity(0.18), in: Capsule())
+            .shadow(color: Color.black.opacity(0.25), radius: 12, y: 4)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("تعليقات Trakt على الحلقة")
     }
 
     // MARK: - Extras loading (ratings, providers, comment count)

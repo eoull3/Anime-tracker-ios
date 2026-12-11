@@ -340,11 +340,12 @@ final class Store: ObservableObject {
     func applyTitleLanguage() {
         var changed = false
         for index in entries.indices {
-            let preferred = entries[index].preferredTitle(language: titleLanguage)
-            if preferred != entries[index].title {
-                entries[index].title = preferred
-                changed = true
-            }
+            let before = entries[index]
+            // Capture the current display title into its variant
+            // slot first, so switching language back never loses
+            // the Arabic/English name (Anitr 3.0).
+            normalizeTitle(of: &entries[index])
+            if entries[index] != before { changed = true }
         }
         if changed { saveEntries() }
     }
@@ -356,6 +357,22 @@ final class Store: ObservableObject {
     func normalizeTitle(of entry: inout AnimeEntry) {
         if entry.arabicTitle == nil, AnimeEntry.looksArabic(entry.title) {
             entry.arabicTitle = entry.title
+        }
+        // Drop a polluted englishTitle (Arabic/Japanese stored as
+        // "English" by older sync paths) and capture a Latin
+        // display title as the English variant.
+        if let english = entry.englishTitle,
+           AnimeEntry.looksArabic(english) || AnimeEntry.looksJapanese(english) {
+            if entry.arabicTitle == nil, AnimeEntry.looksArabic(english) {
+                entry.arabicTitle = english
+            }
+            entry.englishTitle = nil
+        }
+        if (entry.englishTitle ?? "").isEmpty,
+           !AnimeEntry.looksArabic(entry.title),
+           !AnimeEntry.looksJapanese(entry.title),
+           !entry.title.trimmingCharacters(in: .whitespaces).isEmpty {
+            entry.englishTitle = entry.title
         }
         entry.title = entry.preferredTitle(language: titleLanguage)
     }
@@ -2782,10 +2799,21 @@ final class Store: ObservableObject {
         let needsOverview = updated.overview.trimmingCharacters(
             in: .whitespacesAndNewlines).isEmpty
         let needsSeasons = (updated.seasons ?? []).isEmpty && !updated.isMovie
-        let needsEnglishTitle = (updated.englishTitle ?? "").isEmpty
-            && AnimeEntry.looksJapanese(updated.title)
+        // Anitr 3.0: an Arabic display title with no stored
+        // English variant also needs the English fetch — before,
+        // only Japanese titles triggered it, so JoJo stayed
+        // «مغامرات جوجو العجيبة» in English mode forever.
+        let englishMissing = (updated.englishTitle ?? "").isEmpty
+            || AnimeEntry.looksArabic(updated.englishTitle ?? "")
+            || AnimeEntry.looksJapanese(updated.englishTitle ?? "")
+        let needsEnglishTitle = englishMissing
+            && (AnimeEntry.looksJapanese(updated.title)
+                || AnimeEntry.looksArabic(updated.title))
+        let needsArabicTitle = titleLanguage == "arabic"
+            && (updated.arabicTitle ?? "").isEmpty
+            && !AnimeEntry.looksArabic(updated.title)
         guard needsOverview || needsSeasons || updated.specialsEpisodeCount == nil
-            || needsEnglishTitle else {
+            || needsEnglishTitle || needsArabicTitle else {
             return
         }
 
@@ -2872,6 +2900,17 @@ final class Store: ObservableObject {
             }
         }
 
+        // English title fallback (Anitr 3.0): no TMDB key/id, but
+        // a stored AniList/MAL id still yields title.english.
+        if needsEnglishTitle,
+           (updated.englishTitle ?? "").isEmpty,
+           updated.anilistId != nil || updated.malId != nil,
+           let english = await Self.fetchAniListEnglishTitle(
+               anilistId: updated.anilistId, malId: updated.malId) {
+            updated.englishTitle = english
+            normalizeTitle(of: &updated)
+        }
+
         if updated.overview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            let anilistId = updated.anilistId,
            let story = await Self.fetchAniListStory(id: anilistId) {
@@ -2909,6 +2948,47 @@ final class Store: ObservableObject {
             entries[freshIndex] = merged
             saveEntries()
         }
+    }
+
+    /// Public AniList English title by stored id (no token).
+    private static func fetchAniListEnglishTitle(
+        anilistId: Int?, malId: Int?
+    ) async -> String? {
+        let query: String
+        var variables: [String: Any] = [:]
+        if let anilistId {
+            query = "query ($id: Int) { Media(id: $id, type: ANIME) { title { english romaji } } }"
+            variables["id"] = anilistId
+        } else if let malId {
+            query = "query ($id: Int) { Media(idMal: $id, type: ANIME) { title { english romaji } } }"
+            variables["id"] = malId
+        } else {
+            return nil
+        }
+        let payload: [String: Any] = ["query": query, "variables": variables]
+        guard let url = URL(string: "https://graphql.anilist.co"),
+              let body = try? JSONSerialization.data(withJSONObject: payload)
+        else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = body
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let dataObject = json["data"] as? [String: Any],
+              let media = dataObject["Media"] as? [String: Any],
+              let title = media["title"] as? [String: Any]
+        else { return nil }
+        for key in ["english", "romaji"] {
+            if let value = title[key] as? String,
+               !value.trimmingCharacters(in: .whitespaces).isEmpty,
+               !AnimeEntry.looksJapanese(value),
+               !AnimeEntry.looksArabic(value) {
+                return value
+            }
+        }
+        return nil
     }
 
     /// Public AniList story lookup (no token needed), HTML stripped.
@@ -3440,9 +3520,15 @@ final class Store: ObservableObject {
         }
 
         let englishCandidate = Self.firstNonEmpty(
-            tmdbDetails?.englishName,
-            (cinemeta?.name).flatMap { AnimeEntry.looksJapanese($0) ? nil : $0 },
-            (item.name).flatMap { AnimeEntry.looksJapanese($0) ? nil : $0 }
+            tmdbDetails?.englishName.flatMap {
+                AnimeEntry.looksJapanese($0) || AnimeEntry.looksArabic($0) ? nil : $0
+            },
+            (cinemeta?.name).flatMap {
+                AnimeEntry.looksJapanese($0) || AnimeEntry.looksArabic($0) ? nil : $0
+            },
+            (item.name).flatMap {
+                AnimeEntry.looksJapanese($0) || AnimeEntry.looksArabic($0) ? nil : $0
+            }
         )
         let arabicCandidate = [tmdbDetails?.name, tmdbShow?.name, tmdbMovie?.title]
             .compactMap { $0 }

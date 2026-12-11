@@ -36,7 +36,7 @@ struct EntryDetailView: View {
             matchSection
             deleteSection
         }
-        .navigationTitle(entry.title)
+        .navigationTitle(entry.preferredTitle(language: store.titleLanguage))
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await store.enrichEntryDetails(entry)
@@ -103,31 +103,40 @@ struct EntryDetailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(entry.title)
+                    Text(entry.preferredTitle(language: store.titleLanguage))
                         .font(.headline)
-                    if !entry.originalTitle.isEmpty, entry.originalTitle != entry.title {
-                        Text(entry.originalTitle)
+                    if let subtitle = entry.displaySubtitle(
+                        language: store.titleLanguage) {
+                        Text(subtitle)
                             .font(.subheadline)
                             .foregroundColor(.secondary)
+                            .lineLimit(1)
                     }
-                    HStack(spacing: 10) {
-                        Label(entry.status.label, systemImage: entry.status.systemImage)
-                            .font(.caption)
-                            .foregroundColor(Color.accentColor)
+                    // Status + favorite chips: same height, equal
+                    // width, one line each (Anitr 3.0 — the old
+                    // favorite button wrapped to two lines and
+                    // towered over the status label).
+                    HStack(spacing: 8) {
+                        headerChip(
+                            text: entry.status.label,
+                            systemImage: entry.status.systemImage,
+                            foreground: Color.accentColor,
+                            background: Color.accentColor.opacity(0.14))
                         Button {
                             store.toggleFavorite(entry)
                         } label: {
-                            Label(
-                                entry.favorite ? "في المفضلة" : "أضف للمفضلة",
-                                systemImage: entry.favorite ? "heart.fill" : "heart")
-                                .font(.caption.bold())
-                                .foregroundColor(entry.favorite ? .pink : .secondary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color.pink.opacity(entry.favorite ? 0.16 : 0.08))
-                                .clipShape(Capsule())
+                            headerChip(
+                                text: entry.favorite ? "في المفضلة" : "المفضلة",
+                                systemImage: entry.favorite
+                                    ? "heart.fill" : "heart",
+                                foreground: entry.favorite
+                                    ? .pink : .secondary,
+                                background: Color.pink.opacity(
+                                    entry.favorite ? 0.16 : 0.08))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(entry.favorite
+                            ? "إزالة من المفضلة" : "إضافة إلى المفضلة")
                     }
                     if entry.hiddenFromTracking == true {
                         Label("مخفي من التتبع", systemImage: "eye.slash.fill")
@@ -150,6 +159,26 @@ struct EntryDetailView: View {
             }
             .padding(.vertical, 4)
         }
+    }
+
+    /// One-line header chip with a fixed height; both header
+    /// chips share it and split the row width equally.
+    private func headerChip(
+        text: String,
+        systemImage: String,
+        foreground: Color,
+        background: Color
+    ) -> some View {
+        Label(text, systemImage: systemImage)
+            .font(.caption.weight(.semibold))
+            .foregroundColor(foreground)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .frame(maxWidth: .infinity)
+            .frame(height: 34)
+            .padding(.horizontal, 6)
+            .background(background)
+            .clipShape(Capsule())
     }
 
     private var trackingSection: some View {
@@ -357,6 +386,12 @@ struct EntryDetailView: View {
                 }
                 if !info.characters.isEmpty {
                     charactersRow(info.characters)
+                }
+                if info.identityUncertain == true {
+                    Label("هوية العمل غير مؤكدة من المصادر، فأخفينا ما قد يكون لعمل آخر. صحّح المطابقة إذا لاحظت خطأ.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundColor(.orange)
                 }
                 if let source = info.sourceNote {
                     Text("البيانات من \(source).")

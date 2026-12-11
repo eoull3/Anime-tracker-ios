@@ -374,7 +374,13 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
             let t = value.trimmingCharacters(in: .whitespacesAndNewlines)
             return t.isEmpty ? nil : t
         }
-        let english = clean(englishTitle)
+        // An englishTitle polluted with Arabic/Japanese (older
+        // sync paths accepted any non-Japanese name) is not
+        // English and must not win in English mode (Anitr 3.0).
+        let storedEnglish = clean(englishTitle).flatMap {
+            Self.looksJapanese($0) || Self.looksArabic($0) ? nil : $0
+        }
+        let english = storedEnglish
             ?? (Self.looksJapanese(title) || Self.looksArabic(title) ? nil : clean(title))
         let arabic = clean(arabicTitle)
             ?? (Self.looksArabic(title) ? clean(title) : nil)
@@ -386,6 +392,31 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
             return original ?? english ?? clean(title) ?? "بدون عنوان"
         default:
             return english ?? arabic ?? clean(title) ?? "بدون عنوان"
+        }
+    }
+
+    /// Subtitle under the display title, or nil. In English mode
+    /// a Japanese/Arabic original is never shown under an English
+    /// title (the user asked for English names, Anitr 3.0); in
+    /// Arabic/original mode the other variant may show.
+    func displaySubtitle(language: String) -> String? {
+        let main = preferredTitle(language: language)
+        func clean(_ value: String?) -> String? {
+            let t = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return t.isEmpty || t == main ? nil : t
+        }
+        switch language {
+        case "arabic":
+            return clean(englishTitle).flatMap {
+                Self.looksArabic($0) || Self.looksJapanese($0) ? nil : $0
+            }
+        case "original":
+            return clean(englishTitle).flatMap {
+                Self.looksArabic($0) || Self.looksJapanese($0) ? nil : $0
+            } ?? clean(arabicTitle)
+        default:
+            // English main title: no Japanese/Arabic subtitle.
+            return nil
         }
     }
 

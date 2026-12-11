@@ -340,8 +340,10 @@ struct TMDBService {
     /// episode cards), cached 3 days per show+season. English
     /// episode titles/overviews, matching the default title
     /// language; Arabic episode metadata is usually absent.
-    func seasonDetails(apiKey: String, id: Int, season: Int) async throws -> TMDBSeasonDetails {
-        let cacheKey = "tmdb:season:\(id):\(season)"
+    func seasonDetails(
+        apiKey: String, id: Int, season: Int, language: String = "en-US"
+    ) async throws -> TMDBSeasonDetails {
+        let cacheKey = "tmdb:season:\(id):\(season):\(language)"
         if let cached = await MetadataCache.shared.data(forKey: cacheKey),
            let decoded = try? JSONDecoder().decode(TMDBSeasonDetails.self, from: cached) {
             return decoded
@@ -349,7 +351,7 @@ struct TMDBService {
         let details: TMDBSeasonDetails = try await fetch(
             path: "/3/tv/\(id)/season/\(season)",
             apiKey: apiKey,
-            queryItems: [URLQueryItem(name: "language", value: "en-US")]
+            queryItems: [URLQueryItem(name: "language", value: language)]
         )
         if let encoded = try? JSONEncoder().encode(details) {
             await MetadataCache.shared.store(encoded, forKey: cacheKey, ttl: 3 * 24 * 60 * 60)

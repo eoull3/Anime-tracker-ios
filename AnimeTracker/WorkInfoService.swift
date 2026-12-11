@@ -48,6 +48,10 @@ struct WorkInfo: Codable, Equatable {
     var staff: [StaffMember] = []
     /// Human-readable source note, e.g. "AniList + TMDB".
     var sourceNote: String?
+    /// True when a source identity conflicted with the entry's
+    /// known facts and was rejected (Anitr 3.0): the UI shows
+    /// «غير مؤكد» instead of another work's facts.
+    var identityUncertain: Bool? = nil
 
     var isEmpty: Bool {
         firstAirDate == nil && workStatus == nil
@@ -78,12 +82,13 @@ struct WorkInfoService {
 
         var info = WorkInfo()
         var sources: [String] = []
+        var uncertain = false
 
-        if let aniList = await fetchAniList(for: entry) {
-            mergeAniList(aniList, into: &info)
-            sources.append("AniList")
-        }
-
+        // TMDB first (stored id): its date/counts are the anchor
+        // AniList candidates are validated against. A TMDB result
+        // whose episode count is wildly off the entry total is a
+        // different work and is not merged (Anitr 3.0).
+        var tmdbDetails: TMDBDetails?
         let key = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !key.isEmpty, let tmdbId = entry.tmdbId {
             let details: TMDBDetails?
@@ -93,30 +98,50 @@ struct WorkInfoService {
                 details = try? await tmdbService.details(apiKey: key, id: tmdbId)
             }
             if let details {
-                mergeTMDB(details, into: &info)
-                sources.append("TMDB")
+                if Self.tmdbConflicts(details, with: entry) {
+                    uncertain = true
+                } else {
+                    tmdbDetails = details
+                    mergeTMDB(details, into: &info)
+                    sources.append("TMDB")
+                }
             }
-            if info.characters.isEmpty || info.staff.isEmpty,
+            if tmdbDetails != nil,
+               info.characters.isEmpty || info.staff.isEmpty,
                let credits = try? await tmdbService.credits(
                    apiKey: key, id: tmdbId, isMovie: entry.isMovie) {
                 mergeTMDBCredits(credits, into: &info)
-                if !sources.contains("TMDB") { sources.append("TMDB") }
             }
         }
 
-        // Entry-local facts as a floor so the section still says
-        // something useful with no network data at all.
-        if info.episodeCount == nil, entry.totalEpisodes > 0 {
-            info.episodeCount = entry.totalEpisodes
+        let aniList = await fetchAniListValidated(for: entry)
+        if aniList.uncertain { uncertain = true }
+        if let media = aniList.media {
+            mergeAniList(media, into: &info)
+            sources.append("AniList")
         }
-        if info.seasonCount == nil, let seasons = entry.seasons, !seasons.isEmpty {
+
+        // Trusted totals win over any single-season source count:
+        // AniList counts one season/cour (or, when mismatched, a
+        // 6-episode OVA), never the aggregated entry total.
+        if entry.totalEpisodes > 0 {
+            info.episodeCount = entry.totalEpisodes
+        } else if let episodes = tmdbDetails?.numberOfEpisodes, episodes > 0 {
+            info.episodeCount = episodes
+        }
+        if let seasons = entry.seasons, !seasons.isEmpty {
             info.seasonCount = seasons.count
+        } else if let seasons = tmdbDetails?.numberOfSeasons, seasons > 0 {
+            info.seasonCount = seasons
         }
         if info.firstAirDate == nil, let year = entry.firstAirYear {
             info.firstAirDate = String(year)
         }
+        if uncertain {
+            info.identityUncertain = true
+        }
 
-        guard !info.isEmpty else {
+        guard !info.isEmpty || uncertain else {
             await MetadataCache.shared.storeMissing(
                 forKey: cacheKey, ttl: 24 * 60 * 60)
             return nil
@@ -129,8 +154,21 @@ struct WorkInfoService {
         return info
     }
 
+    /// TMDB identity conflict: episode count off by more than
+    /// 3x from a known entry total (e.g. 6 vs 214) means the
+    /// stored id points at a different work (an old OVA).
+    private static func tmdbConflicts(
+        _ details: TMDBDetails, with entry: AnimeEntry
+    ) -> Bool {
+        guard !entry.isMovie, entry.totalEpisodes >= 24,
+              let episodes = details.numberOfEpisodes, episodes > 0
+        else { return false }
+        return episodes * 3 < entry.totalEpisodes
+            || episodes > entry.totalEpisodes * 3
+    }
+
     private static func cacheKey(for entry: AnimeEntry) -> String {
-        var parts: [String] = ["workinfo"]
+        var parts: [String] = ["workinfo3"]
         if let anilistId = entry.anilistId { parts.append("al\(anilistId)") }
         if let malId = entry.malId { parts.append("mal\(malId)") }
         if let tmdbId = entry.tmdbId { parts.append("tmdb\(tmdbId)") }
@@ -143,8 +181,12 @@ struct WorkInfoService {
     // MARK: - AniList (public GraphQL, no token)
 
     private struct AniListResponse: Decodable {
-        struct DataBox: Decodable { var Media: Media? }
+        struct DataBox: Decodable { var Media: Media?; var Page: PageBox? }
         struct Media: Decodable {
+            var id: Int?
+            var format: String?
+            var popularity: Int?
+            var title: TitleBox?
             var status: String?
             var episodes: Int?
             var startDate: FuzzyDate?
@@ -152,6 +194,12 @@ struct WorkInfoService {
             var characters: CharacterConnection?
             var staff: StaffConnection?
         }
+        struct TitleBox: Decodable {
+            var english: String?
+            var romaji: String?
+            var native: String?
+        }
+        struct PageBox: Decodable { var media: [Media]? }
         struct FuzzyDate: Decodable {
             var year: Int?
             var month: Int?
@@ -195,8 +243,20 @@ struct WorkInfoService {
         var data: DataBox?
     }
 
-    private func fetchAniList(for entry: AnimeEntry) async -> AniListResponse.Media? {
+    /// AniList identity resolution (Anitr 3.0). The old code took
+    /// the single `Media(search:)` hit, which for JoJo was the
+    /// 1993 6-episode OVA instead of the 214-episode series.
+    /// Now: a stored id is validated against the entry's known
+    /// total/seasons/year; on conflict (or with no stored id) up
+    /// to 10 search candidates are scored by title, episode
+    /// count, season counts, year and format, hard mismatches
+    /// are rejected, and no candidate means «غير مؤكد» rather
+    /// than another work's facts.
+    private func fetchAniListValidated(
+        for entry: AnimeEntry
+    ) async -> (media: AniListResponse.Media?, uncertain: Bool) {
         let fields = """
+        id format popularity title { english romaji native }
         status episodes
         startDate { year month day }
         studios { edges { isMain node { name } } }
@@ -211,27 +271,81 @@ struct WorkInfoService {
           edges { role node { name { full } } }
         }
         """
-        let query: String
-        var variables: [String: Any] = [:]
-        if let anilistId = entry.anilistId {
-            query = "query ($id: Int) { Media(id: $id, type: ANIME) { \(fields) } }"
-            variables["id"] = anilistId
-        } else if let malId = entry.malId {
-            query = "query ($id: Int) { Media(idMal: $id, type: ANIME) { \(fields) } }"
-            variables["id"] = malId
-        } else {
-            // Last resort only: no stored ids. Prefer the English /
-            // original title; the Arabic display title rarely matches.
-            let searchTitle = [entry.englishTitle, entry.originalTitle, entry.title]
-                .compactMap { $0 }
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .first { !$0.isEmpty }
-            guard let searchTitle else { return nil }
-            query = "query ($search: String) { Media(search: $search, type: ANIME) { \(fields) } }"
-            variables["search"] = searchTitle
+        var uncertain = false
+
+        // 1) Stored identity first, but validated.
+        if entry.anilistId != nil || entry.malId != nil {
+            let query: String
+            var variables: [String: Any] = [:]
+            if let anilistId = entry.anilistId {
+                query = "query ($id: Int) { Media(id: $id, type: ANIME) { \(fields) } }"
+                variables["id"] = anilistId
+            } else if let malId = entry.malId {
+                query = "query ($id: Int) { Media(idMal: $id, type: ANIME) { \(fields) } }"
+                variables["id"] = malId
+            } else {
+                query = ""
+            }
+            if let media = await aniListRequest(
+                query: query, variables: variables)?.data?.Media {
+                if Self.isEligible(media, for: entry) {
+                    return (media, false)
+                }
+                uncertain = true
+            }
         }
 
-        guard let url = URL(string: "https://graphql.anilist.co") else { return nil }
+        // 2) Search candidates, scored. Try the English title
+        // first, then the original; merge and dedupe by id.
+        var searchTitles: [String] = []
+        for candidate in [entry.englishTitle, entry.title, entry.originalTitle] {
+            guard let candidate else { continue }
+            let trimmed = candidate.trimmingCharacters(
+                in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, !searchTitles.contains(trimmed) {
+                searchTitles.append(trimmed)
+            }
+        }
+        var candidates: [AniListResponse.Media] = []
+        var seenIds: Set<Int> = []
+        for title in searchTitles.prefix(2) {
+            let query = """
+            query ($search: String) {
+              Page(page: 1, perPage: 10) {
+                media(search: $search, type: ANIME, sort: SEARCH_MATCH) {
+                  \(fields)
+                }
+              }
+            }
+            """
+            let page = await aniListRequest(
+                query: query, variables: ["search": title])?.data?.Page
+            for media in page?.media ?? [] {
+                if let id = media.id {
+                    if seenIds.contains(id) { continue }
+                    seenIds.insert(id)
+                }
+                candidates.append(media)
+            }
+            if candidates.contains(where: { Self.isEligible($0, for: entry) }) {
+                break
+            }
+        }
+        let eligible = candidates.filter { Self.isEligible($0, for: entry) }
+        guard let best = eligible.max(by: {
+            Self.score($0, for: entry) < Self.score($1, for: entry)
+        }) else {
+            return (nil, uncertain || !candidates.isEmpty)
+        }
+        return (best, uncertain)
+    }
+
+    private func aniListRequest(
+        query: String, variables: [String: Any]
+    ) async -> AniListResponse? {
+        guard !query.isEmpty,
+              let url = URL(string: "https://graphql.anilist.co")
+        else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -239,15 +353,118 @@ struct WorkInfoService {
         let body: [String: Any] = ["query": query, "variables": variables]
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         guard request.httpBody != nil else { return nil }
-
         guard let (data, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),
-              let decoded = try? JSONDecoder().decode(AniListResponse.self, from: data)
-        else {
-            return nil
+              let decoded = try? JSONDecoder().decode(
+                  AniListResponse.self, from: data)
+        else { return nil }
+        return decoded
+    }
+
+    /// Hard rejection: an OVA/special for a multi-season series,
+    /// or an episode count far from the entry total that matches
+    /// no known season and whose year is far from the work's.
+    private static func isEligible(
+        _ media: AniListResponse.Media, for entry: AnimeEntry
+    ) -> Bool {
+        let format = media.format ?? ""
+        if !entry.isMovie,
+           ["OVA", "SPECIAL", "MUSIC"].contains(format),
+           entry.totalEpisodes >= 24 || (entry.seasons?.count ?? 0) >= 2 {
+            return false
         }
-        return decoded.data?.Media
+        if entry.isMovie, format == "TV" {
+            return false
+        }
+        guard !entry.isMovie, entry.totalEpisodes >= 24,
+              let episodes = media.episodes, episodes > 0
+        else { return true }
+        if episodes * 4 >= entry.totalEpisodes {
+            return true
+        }
+        // A single season/cour of an aggregated entry is fine
+        // when it matches a known season or segment count.
+        let seasonCounts = (entry.seasons ?? []).map(\.episodeCount)
+            + (entry.externalSeasonMappings ?? []).compactMap(\.episodeCount)
+        if seasonCounts.contains(where: { abs($0 - episodes) <= 2 }) {
+            return true
+        }
+        // Far fewer episodes than the total and a far-off year:
+        // a different work (1993 OVA, 6 eps, vs 2012 series).
+        let knownYears = [entry.firstAirYear]
+            .compactMap { $0 }
+            + (entry.seasons ?? []).compactMap(\.airYear)
+        if let year = media.startDate?.year, !knownYears.isEmpty,
+           knownYears.allSatisfy({ abs($0 - year) > 2 }) {
+            return false
+        }
+        return knownYears.isEmpty
+    }
+
+    private static func score(
+        _ media: AniListResponse.Media, for entry: AnimeEntry
+    ) -> Int {
+        var score = 0
+        func normalized(_ value: String?) -> String {
+            (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+        }
+        let english = normalized(media.title?.english)
+        let romaji = normalized(media.title?.romaji)
+        let native = normalized(media.title?.native)
+        let wantedEnglish = normalized(entry.englishTitle)
+        let wantedTitle = normalized(entry.title)
+        let wantedOriginal = normalized(entry.originalTitle)
+        if !english.isEmpty, english == wantedEnglish || english == wantedTitle {
+            score += 50
+        } else if !english.isEmpty, !wantedEnglish.isEmpty,
+                  english.contains(wantedEnglish)
+                    || wantedEnglish.contains(english) {
+            score += 20
+        }
+        if !romaji.isEmpty, romaji == wantedTitle || romaji == wantedEnglish {
+            score += 30
+        }
+        if !native.isEmpty, native == wantedOriginal {
+            score += 25
+        }
+        if let episodes = media.episodes, episodes > 0,
+           entry.totalEpisodes > 0 {
+            if episodes == entry.totalEpisodes {
+                score += 40
+            } else if (entry.seasons ?? []).contains(
+                where: { abs($0.episodeCount - episodes) <= 2 }) {
+                score += 35
+            } else {
+                let ratio = Double(min(episodes, entry.totalEpisodes))
+                    / Double(max(episodes, entry.totalEpisodes))
+                score += Int(ratio * 20)
+            }
+        }
+        if let year = media.startDate?.year,
+           let known = entry.firstAirYear
+               ?? (entry.seasons ?? []).compactMap(\.airYear).min() {
+            let diff = abs(year - known)
+            if diff == 0 { score += 30 }
+            else if diff == 1 { score += 20 }
+            else if diff <= 2 { score += 10 }
+            else if diff > 5 { score -= 40 }
+        }
+        switch media.format ?? "" {
+        case "TV", "TV_SHORT":
+            score += entry.isMovie ? -20 : 20
+        case "MOVIE":
+            score += entry.isMovie ? 20 : -10
+        case "OVA", "SPECIAL", "MUSIC":
+            score -= 30
+        default:
+            break
+        }
+        if let popularity = media.popularity {
+            score += min(15, popularity / 10000)
+        }
+        return score
     }
 
     private func mergeAniList(_ media: AniListResponse.Media, into info: inout WorkInfo) {
@@ -259,10 +476,18 @@ struct WorkInfoService {
                     text += String(format: "-%02d", day)
                 }
             }
-            info.firstAirDate = text
+            // TMDB's stored-id date wins; AniList fills gaps.
+            if info.firstAirDate == nil {
+                info.firstAirDate = text
+            }
         }
-        info.workStatus = Self.arabicWorkStatus(media.status) ?? info.workStatus
-        if let episodes = media.episodes, episodes > 0 {
+        if info.workStatus == nil {
+            info.workStatus = Self.arabicWorkStatus(media.status)
+        }
+        // Provisional only: load() overrides with the trusted
+        // entry/TMDB total, since AniList counts one season.
+        if info.episodeCount == nil,
+           let episodes = media.episodes, episodes > 0 {
             info.episodeCount = episodes
         }
         for edge in media.studios?.edges ?? [] {
