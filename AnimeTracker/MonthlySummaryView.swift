@@ -38,6 +38,7 @@ struct MonthlySummaryData {
         return formatter
     }()
 
+    @MainActor
     static func compute(store: Store, monthStart: Date) -> MonthlySummaryData {
         let calendar = Calendar.current
         guard let monthEnd = calendar.date(byAdding: .month, value: 1, to: monthStart) else {

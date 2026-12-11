@@ -8,36 +8,6 @@ struct AnimePosterView: View {
     var width: CGFloat
     var height: CGFloat
 
-    // MARK: Anitr 2.7 home rows
-
-    private var continueEntries: [AnimeEntry] {
-        store.visibleEntries
-            .filter { $0.status == .watching && $0.nextEpisodeToWatch != nil }
-            .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
-    }
-
-    private var favoriteEntries: [AnimeEntry] {
-        store.visibleEntries
-            .filter { $0.favorite }
-            .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
-    }
-
-    private var completedRecently: [AnimeEntry] {
-        store.visibleEntries
-            .filter { $0.status == .completed || $0.isFinished }
-            .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
-    }
-
-    private var plannedNotStarted: [AnimeEntry] {
-        store.visibleEntries
-            .filter { $0.status == .plan && $0.watchedEpisodes == 0 }
-            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-    }
-
-    private var trendingShows: [TMDBShow] {
-        store.trendingAnime.filter { !store.contains(tmdbId: $0.id) }
-    }
-
     var body: some View {
         AsyncImage(url: entry.posterURL) { phase in
             switch phase {
@@ -154,6 +124,37 @@ struct HomeView: View {
                 ($0.lastActivityDate ?? .distantPast) < ($1.lastActivityDate ?? .distantPast)
             }
     }
+
+    // MARK: Anitr 2.7 home rows
+
+    private var continueEntries: [AnimeEntry] {
+        store.visibleEntries
+            .filter { $0.status == .watching && $0.nextEpisodeToWatch != nil }
+            .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
+    }
+
+    private var favoriteEntries: [AnimeEntry] {
+        store.visibleEntries
+            .filter { $0.favorite }
+            .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
+    }
+
+    private var completedRecently: [AnimeEntry] {
+        store.visibleEntries
+            .filter { $0.status == .completed || $0.isFinished }
+            .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
+    }
+
+    private var plannedNotStarted: [AnimeEntry] {
+        store.visibleEntries
+            .filter { $0.status == .plan && $0.watchedEpisodes == 0 }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    private var trendingShows: [TMDBShow] {
+        store.trendingAnime.filter { !store.contains(tmdbId: $0.id) }
+    }
+
 
     var body: some View {
         NavigationStack {
