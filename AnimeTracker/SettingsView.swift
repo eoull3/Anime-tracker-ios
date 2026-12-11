@@ -32,94 +32,220 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                profileSection
-                connectionStatusSection
-                stremioSection
-                anilistSection
-                malSection
-                traktSection
-                listsAndWrappedSection
-                trackingOptionsSection
-                appearanceSection
-                backupSection
-                friendsSection
-                advancedSection
-                unmatchedSection
-                syncDiagnosticsSection
-                backgroundSection
-                signingSection
-                aboutSection
+            List {
+                Section {
+                    NavigationLink {
+                        accountPage
+                    } label: {
+                        settingsRow("الحساب", "تسجيل الدخول بجوجل وApple",
+                                    icon: "person.crop.circle.fill", color: .indigo)
+                    }
+                }
+
+                Section {
+                    NavigationLink {
+                        appearancePage
+                    } label: {
+                        settingsRow("المظهر", "اللون، الاتجاه، لغة الأسماء، أقسام الرئيسية",
+                                    icon: "paintbrush.fill", color: .purple)
+                    }
+                    NavigationLink {
+                        connectionsPage
+                    } label: {
+                        settingsRow("الربط", "Stremio، AniList، MyAnimeList، Trakt",
+                                    icon: "link", color: .blue)
+                    }
+                    NavigationLink {
+                        notificationsPage
+                    } label: {
+                        settingsRow("التتبع والتنبيهات", "عتبة المشاهدة، التذكيرات، التحديث بالخلفية",
+                                    icon: "bell.fill", color: .orange)
+                    }
+                    NavigationLink {
+                        listsPage
+                    } label: {
+                        settingsRow("القوائم والأصدقاء", "قوائم مخصصة، بطاقة السنة، تصدير ومقارنة",
+                                    icon: "list.star", color: .green)
+                    }
+                }
+
+                Section {
+                    NavigationLink {
+                        dataPage
+                    } label: {
+                        settingsRow("البيانات", "نسخ احتياطي، عناصر لم تُطابق، سجل التشخيص",
+                                    icon: "externaldrive.fill", color: .gray)
+                    }
+                    NavigationLink {
+                        keysPage
+                    } label: {
+                        settingsRow("المفاتيح", "TMDB، Google Client ID، التوكنات",
+                                    icon: "key.fill", color: .pink)
+                    }
+                }
+
+                Section {
+                    NavigationLink {
+                        aboutPage
+                    } label: {
+                        settingsRow("حول التطبيق", "الإصدار وتوقيع SideStore",
+                                    icon: "info.circle.fill", color: .teal)
+                    }
+                }
             }
             .navigationTitle("الإعدادات")
             .onAppear {
                 tmdbKeyInput = store.tmdbApiKey
-                makeBackupFile()
-            }
-            .onChange(of: excludeNotesFromBackup) { _ in
-                makeBackupFile()
-            }
-            .onChange(of: store.entries) { _ in
-                makeBackupFile()
-            }
-            .fileImporter(
-                isPresented: $showingRestoreImporter,
-                allowedContentTypes: [.json]
-            ) { result in
-                handleRestorePick(result)
-            }
-            .confirmationDialog(
-                "استرجاع النسخة الاحتياطية؟",
-                isPresented: $showingRestoreConfirmation,
-                titleVisibility: .visible
-            ) {
-                Button("استرجاع واستبدال الحالي", role: .destructive) {
-                    performRestore()
-                }
-                Button("إلغاء", role: .cancel) {
-                    pendingRestoreData = nil
-                }
-            } message: {
-                Text("إذا كانت نسخة Anitr كاملة، بيُستبدل محتوى قائمتك وسجل مشاهدتك الحالي بمحتواها (والحالي ينحفظ في نسخ داخلية). وإذا كانت قائمة مشتركة، بتندمج مع قائمتك بدون حذف.")
-            }
-            .onDisappear {
-                pollTask?.cancel()
-                pollTask = nil
-                isConnecting = false
             }
         }
+    }
+
+    // MARK: - Settings pages (each opens from the main list)
+
+    private func settingsRow(
+        _ title: String,
+        _ subtitle: String,
+        icon: String,
+        color: Color
+    ) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 32, height: 32)
+                .background(color)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body.weight(.semibold))
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var accountPage: some View {
+        Form {
+            profileSection
+        }
+        .navigationTitle("الحساب")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var appearancePage: some View {
+        Form {
+            appearanceSection
+        }
+        .navigationTitle("المظهر")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var connectionsPage: some View {
+        Form {
+            connectionStatusSection
+            stremioSection
+            anilistSection
+            malSection
+            traktSection
+        }
+        .navigationTitle("الربط")
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear {
+            pollTask?.cancel()
+            pollTask = nil
+            isConnecting = false
+        }
+    }
+
+    private var notificationsPage: some View {
+        Form {
+            trackingOptionsSection
+            backgroundSection
+        }
+        .navigationTitle("التتبع والتنبيهات")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var listsPage: some View {
+        Form {
+            listsAndWrappedSection
+            friendsSection
+        }
+        .navigationTitle("القوائم والأصدقاء")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var dataPage: some View {
+        Form {
+            backupSection
+            unmatchedSection
+            syncDiagnosticsSection
+        }
+        .navigationTitle("البيانات")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            makeBackupFile()
+        }
+        .onChange(of: excludeNotesFromBackup) { _ in
+            makeBackupFile()
+        }
+        .onChange(of: store.entries) { _ in
+            makeBackupFile()
+        }
+        .fileImporter(
+            isPresented: $showingRestoreImporter,
+            allowedContentTypes: [.json]
+        ) { result in
+            handleRestorePick(result)
+        }
+        .confirmationDialog(
+            "استرجاع النسخة الاحتياطية؟",
+            isPresented: $showingRestoreConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("استرجاع واستبدال الحالي", role: .destructive) {
+                performRestore()
+            }
+            Button("إلغاء", role: .cancel) {
+                pendingRestoreData = nil
+            }
+        } message: {
+            Text("إذا كانت نسخة Anitr كاملة، بيُستبدل محتوى قائمتك وسجل مشاهدتك الحالي بمحتواها (والحالي ينحفظ في نسخ داخلية). وإذا كانت قائمة مشتركة، بتندمج مع قائمتك بدون حذف.")
+        }
+    }
+
+    private var keysPage: some View {
+        Form {
+            advancedSection
+        }
+        .navigationTitle("المفاتيح")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            tmdbKeyInput = store.tmdbApiKey
+            advancedExpanded = true
+        }
+    }
+
+    private var aboutPage: some View {
+        Form {
+            signingSection
+            aboutSection
+        }
+        .navigationTitle("حول التطبيق")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     // MARK: - Profile + Sign in with Apple (3.1)
 
     private var profileSection: some View {
         Section {
-            NavigationLink {
-                ProfileView()
-            } label: {
-                HStack(spacing: 12) {
-                    ProfileAvatarView(size: 52)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(store.profileDisplayName)
-                            .font(.headline)
-                            .lineLimit(1)
-                        Text("الملف الشخصي والمفضلة والخلفية")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "heart.fill")
-                        .foregroundColor(.pink)
-                    Text("\(store.favoriteEntries.count)")
-                        .font(.caption.bold())
-                        .foregroundColor(.secondary)
-                }
-                .padding(.vertical, 4)
-            }
             GoogleSignInSection()
             AppleSignInSection()
         } header: {
-            Text("الملف الشخصي والحساب")
+            Text("الحساب")
         }
     }
 
@@ -936,7 +1062,7 @@ struct SettingsView: View {
                 .foregroundColor(.orange)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        Text("أنشئ عميل OAuth من نوع iOS في Google Cloud Console بمعرّف حزمة com.ghazoul.animetracker والصق Client ID هنا، ثم سجّل دخولك من قسم «الملف الشخصي والحساب» فوق. Client ID ليس سرًا ويُحفظ على جهازك، وتوكنات Google في Keychain. الخطوات الكاملة تحت زر تسجيل الدخول بـ Google.")
+        Text("أنشئ عميل OAuth من نوع iOS في Google Cloud Console بمعرّف حزمة com.ghazoul.animetracker والصق Client ID هنا، ثم سجّل دخولك من صفحة «الحساب». Client ID ليس سرًا ويُحفظ على جهازك، وتوكنات Google في Keychain. الخطوات الكاملة تحت زر تسجيل الدخول بـ Google.")
             .font(.caption)
             .foregroundColor(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -1057,20 +1183,8 @@ struct SettingsView: View {
     /// Home sections the user can show/hide (Anitr 2.7), in the
     /// same order they appear on Home.
     private static let homeSectionOptions: [(id: String, title: String)] = [
-        ("tonight", "ماذا أشاهد الليلة؟"),
         ("continue", "أكمل المشاهدة"),
-        ("rating", "بانتظار تقييمك"),
-        ("weekly", "جدول الأسبوع"),
-        ("watchlist", "للمشاهدة"),
-        ("recent", "تم تتبعها مؤخرًا"),
-        ("upcoming", "الحلقة القادمة"),
-        ("favorites", "مفضلاتي"),
-        ("monthly", "ملخص الشهر"),
-        ("recommendations", "مقترح لك"),
-        ("trending", "رائج هالموسم"),
-        ("completed", "أكملتها مؤخرًا"),
-        ("planned", "لسى ما بديتها"),
-        ("stale", "نسيت أنمي؟")
+        ("trending", "رائج هالموسم")
     ]
 
     private var accentColorBinding: Binding<Color> {
