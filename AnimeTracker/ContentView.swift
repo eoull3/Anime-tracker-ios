@@ -6,10 +6,13 @@ struct ContentView: View {
     @State private var selectedTab = 0
 
     var body: some View {
+        // Anitr is a tracker first: "قائمتي" (continue watching) is
+        // the home tab, Discover is secondary, and stats/friends
+        // live together under "المزيد".
         TabView(selection: $selectedTab) {
             MyListView()
                 .tabItem {
-                    Label("قائمتي", systemImage: "list.bullet.rectangle.portrait.fill")
+                    Label("قائمتي", systemImage: "play.rectangle.fill")
                 }
                 .tag(0)
 
@@ -19,23 +22,17 @@ struct ContentView: View {
                 }
                 .tag(1)
 
-            StatsView()
+            MoreView()
                 .tabItem {
-                    Label("إحصائيات", systemImage: "chart.bar.fill")
+                    Label("المزيد", systemImage: "ellipsis.circle.fill")
                 }
                 .tag(2)
-
-            FriendsView()
-                .tabItem {
-                    Label("الأصدقاء", systemImage: "person.2.fill")
-                }
-                .tag(3)
 
             SettingsView()
                 .tabItem {
                     Label("الإعدادات", systemImage: "gearshape.fill")
                 }
-                .tag(4)
+                .tag(3)
         }
         .tint(.purple)
         .preferredColorScheme(.dark)
@@ -44,14 +41,74 @@ struct ContentView: View {
             store.syncStremioIfConnected()
             Task {
                 await store.refreshNotificationStatus()
+                // Rebuilds notifications, which also resets the
+                // day-6 signing-renewal reminder.
+                await store.refreshNotifications()
                 await store.refreshNextEpisodeInfo()
             }
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .active {
+            switch phase {
+            case .active:
                 store.syncStremioIfConnected()
-                Task { await store.refreshNotifications() }
+                Task {
+                    await store.refreshNotifications()
+                    if !store.stremioConnected {
+                        await store.refreshNextEpisodeInfo()
+                    }
+                }
+            case .background:
+                BackgroundRefreshService.schedule()
+            default:
+                break
             }
+        }
+    }
+}
+
+// MARK: - More (stats + friends)
+
+private struct MoreView: View {
+    var body: some View {
+        NavigationStack {
+            List {
+                NavigationLink {
+                    StatsView()
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("إحصائيات")
+                                .font(.headline)
+                            Text("ساعات المشاهدة، سلسلة الأيام والإنجازات")
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "chart.bar.fill")
+                            .foregroundColor(.purple)
+                    }
+                    .padding(.vertical, 6)
+                }
+
+                NavigationLink {
+                    FriendsView()
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("الأصدقاء")
+                                .font(.headline)
+                            Text("صدّر قائمتك وقارنها مع قائمة صديقك")
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "person.2.fill")
+                            .foregroundColor(.purple)
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+            .navigationTitle("المزيد")
         }
     }
 }

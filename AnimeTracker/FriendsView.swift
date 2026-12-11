@@ -88,8 +88,7 @@ struct FriendsView: View {
     // MARK: Body
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
+        ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     introCard
                     exportSection
@@ -111,7 +110,6 @@ struct FriendsView: View {
                 // The prepared export file no longer matches the list.
                 exportURL = nil
             }
-        }
     }
 
     // MARK: - Intro

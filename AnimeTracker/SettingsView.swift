@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @EnvironmentObject private var store: Store
@@ -22,11 +23,14 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                quickSetupSection
                 tmdbSection
                 stremioSection
                 malSection
                 anilistSection
                 notificationsSection
+                backgroundSection
+                signingSection
                 aboutSection
             }
             .navigationTitle("الإعدادات")
@@ -313,15 +317,25 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity)
                 }
             } else {
-                Text("١. من anilist.co/settings/developer أنشئ عميلًا جديدًا (Create New Client) وسمّه Anitr.\n٢. في خانة Redirect URL اكتب: anitr://oauth/anilist\n٣. انسخ رقم Client ID والصقه هنا، ثم اضغط تسجيل الدخول ووافق في صفحة AniList.")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
+                if store.hasEmbeddedAniListClientId {
+                    Text("اضغط تسجيل الدخول ووافق في صفحة AniList، وخلاص.")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                } else {
+                    Text("١. من anilist.co/settings/developer أنشئ عميلًا جديدًا (Create New Client) وسمّه Anitr.\n٢. في خانة Redirect URL اكتب: anitr://oauth/anilist\n٣. انسخ رقم Client ID والصقه هنا، ثم اضغط تسجيل الدخول ووافق في صفحة AniList.")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
 
-                TextField("Client ID الخاص بـ AniList", text: $store.anilistClientId)
-                    .keyboardType(.numberPad)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    .environment(\.layoutDirection, .leftToRight)
+                    Link(destination: URL(string: "https://anilist.co/settings/developer")!) {
+                        Label("إنشاء تطبيق AniList", systemImage: "arrow.up.left.square")
+                    }
+
+                    TextField("Client ID الخاص بـ AniList", text: $store.anilistClientId)
+                        .keyboardType(.numberPad)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                        .environment(\.layoutDirection, .leftToRight)
+                }
 
                 Button {
                     Task { await store.loginAniList() }
@@ -343,9 +357,9 @@ struct SettingsView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.purple)
                 .disabled(store.anilistLoggingIn
-                    || store.anilistClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    || store.effectiveAniListClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                DisclosureGroup("عندي توكن جاهز (احتياطي)", isExpanded: $showAniListManualToken) {
+                DisclosureGroup("خيارات متقدمة: عندي توكن جاهز", isExpanded: $showAniListManualToken) {
                     SecureField("Access Token الخاص بـ AniList", text: $anilistTokenInput)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
@@ -412,14 +426,24 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity)
                 }
             } else {
-                Text("١. من myanimelist.net/apiconfig أنشئ تطبيقًا جديدًا (Create ID) وسمّه Anitr.\n٢. اختر App Type: Other، وفي خانة App Redirect URL اكتب: anitr://oauth/mal\n٣. انسخ Client ID والصقه هنا، ثم اضغط تسجيل الدخول ووافق في صفحة MyAnimeList.")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
+                if store.hasEmbeddedMALClientId {
+                    Text("اضغط تسجيل الدخول ووافق في صفحة MyAnimeList، وخلاص.")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                } else {
+                    Text("١. من myanimelist.net/apiconfig أنشئ تطبيقًا جديدًا (Create ID) وسمّه Anitr.\n٢. اختر App Type: Other، وفي خانة App Redirect URL اكتب: anitr://oauth/mal\n٣. انسخ Client ID والصقه هنا، ثم اضغط تسجيل الدخول ووافق في صفحة MyAnimeList.")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
 
-                TextField("Client ID الخاص بـ MyAnimeList", text: $store.malClientId)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    .environment(\.layoutDirection, .leftToRight)
+                    Link(destination: URL(string: "https://myanimelist.net/apiconfig")!) {
+                        Label("إنشاء تطبيق MyAnimeList", systemImage: "arrow.up.left.square")
+                    }
+
+                    TextField("Client ID الخاص بـ MyAnimeList", text: $store.malClientId)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                        .environment(\.layoutDirection, .leftToRight)
+                }
 
                 Button {
                     Task { await store.loginMyAnimeList() }
@@ -441,9 +465,9 @@ struct SettingsView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.purple)
                 .disabled(store.malLoggingIn
-                    || store.malClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    || store.effectiveMALClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                DisclosureGroup("عندي توكن جاهز (احتياطي)", isExpanded: $showMALManualToken) {
+                DisclosureGroup("خيارات متقدمة: عندي توكن جاهز", isExpanded: $showMALManualToken) {
                     SecureField("Access Token الخاص بـ MyAnimeList", text: $malTokenInput)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
@@ -503,7 +527,134 @@ struct SettingsView: View {
         } header: {
             Text("التنبيهات")
         } footer: {
-            Text("بننبّهك عند نزول حلقة جديدة للأنميات اللي تتابعها (إذا عرفنا موعدها من TMDB)، وبنذكّرك إذا وقفت عن أنمي أسبوعين: «نسيت أنمي؟». كلها تنبيهات محلية من جهازك.")
+            Text("بننبّهك عند نزول حلقة جديدة للأنميات اللي تتابعها (إذا عرفنا موعدها من TMDB)، وبنذكّرك إذا وقفت عن أنمي أسبوعين: «نسيت أنمي؟»، وبنذكّرك بتجديد توقيع SideStore في اليوم السادس قبل انتهائه. كلها تنبيهات محلية من جهازك، وتُعاد جدولتها مع كل مزامنة وفتح للتطبيق.")
+        }
+    }
+
+    // MARK: - Quick setup
+
+    private var quickSetupSection: some View {
+        Section {
+            quickStep(
+                number: "1",
+                title: "اربط Stremio",
+                detail: "هذا قلب التتبع التلقائي: مشاهداتك تنحسب لحالها.",
+                done: store.stremioConnected
+            )
+            quickStep(
+                number: "2",
+                title: "أضف مفتاح TMDB",
+                detail: "لاكتشاف الأنمي ومواعيد الحلقات الجاية.",
+                done: store.hasTMDBKey
+            )
+            quickStep(
+                number: "3",
+                title: "فعّل التنبيهات",
+                detail: "حلقة جديدة، «نسيت أنمي؟»، وتذكير تجديد التوقيع.",
+                done: store.notificationsAuthorized
+            )
+            quickStep(
+                number: "4",
+                title: "اربط MyAnimeList أو AniList (اختياري)",
+                detail: "لرفع تقدمك لحسابك هناك. يكفي واحد منهما.",
+                done: store.malConnected || store.anilistConnected
+            )
+
+            Link(destination: URL(string: "https://myanimelist.net/apiconfig")!) {
+                Label("إنشاء تطبيق MyAnimeList", systemImage: "arrow.up.left.square")
+            }
+            Link(destination: URL(string: "https://anilist.co/settings/developer")!) {
+                Label("إنشاء تطبيق AniList", systemImage: "arrow.up.left.square")
+            }
+            Link(destination: URL(string: "https://www.themoviedb.org/settings/api")!) {
+                Label("مفتاح TMDB API", systemImage: "arrow.up.left.square")
+            }
+        } header: {
+            Text("الإعداد السريع")
+        } footer: {
+            Text("أربع خطوات وخلاص. حقول Client ID وأزرار تسجيل الدخول موجودة في أقسام MyAnimeList وAniList تحت، ولصق التوكن اليدوي مخفي داخل «خيارات متقدمة» لأنه ما تحتاجه عادة.")
+        }
+    }
+
+    private func quickStep(number: String, title: String, detail: String, done: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                .foregroundColor(done ? .green : .secondary)
+                .font(.title3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(number). \(title)")
+                    .font(.subheadline.weight(.semibold))
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    // MARK: - Background refresh
+
+    private var backgroundSection: some View {
+        Section {
+            if let lastBackgroundRefreshDate = store.lastBackgroundRefreshDate {
+                Label("آخر تحديث بالخلفية: \(Self.dateFormatter.string(from: lastBackgroundRefreshDate))",
+                      systemImage: "moon.zzz.fill")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            } else {
+                Label("لسى ما اشتغل التحديث بالخلفية", systemImage: "moon.zzz")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+
+            if let lastSyncDate = store.lastSyncDate {
+                Text("آخر مزامنة Stremio: \(Self.dateFormatter.string(from: lastSyncDate))")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            } label: {
+                Label("فتح إعدادات Anitr في iOS", systemImage: "gearshape")
+            }
+        } header: {
+            Text("التحديث بالخلفية")
+        } footer: {
+            Text("Anitr يطلب من iOS يصحّيه بالخلفية كل فترة عشان يزامن Stremio ويحدّث مواعيد الحلقات والتنبيهات بدون ما تفتحه. بصراحة: iOS هو اللي يقرر التوقيت فعليًا حسب استخدامك والبطارية، فممكن يتأخر. تأكد من تفعيل «تحديث التطبيقات في الخلفية» لـ Anitr من إعدادات iOS، وأي فتح للتطبيق يزامن فورًا.")
+        }
+    }
+
+    // MARK: - Signing (7-day limit)
+
+    private var signingSection: some View {
+        Section {
+            Text("إذا ثبّت Anitr عبر SideStore بحساب Apple مجاني، التوقيع ينتهي بعد 7 أيام ولازم يتجدد، وإلا يوقف التطبيق عن الفتح. هذا حد من Apple، مو من التطبيق.")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 8) {
+                signingStep("فعّل التجديد التلقائي في SideStore من إعداداته (Background Refresh)، وخلك على نفس شبكة Wi-Fi مع كمبيوتر فيه AltServer شغال، أو استخدم VPN الخاص بـ SideStore حسب طريقتك.")
+                signingStep("افتح SideStore مرة كل كم يوم وهو متصل، عشان يجدد قبل الانتهاء.")
+                signingStep("فعّل تنبيهات Anitr: بنذكّرك في اليوم السادس إذا ما فتحت التطبيق، قبل ما ينتهي التوقيع بيوم.")
+            }
+        } header: {
+            Text("توقيع SideStore (7 أيام)")
+        }
+    }
+
+    private func signingStep(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "checkmark.circle")
+                .foregroundColor(.purple)
+            Text(text)
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -514,7 +665,7 @@ struct SettingsView: View {
             HStack {
                 Text("Anitr")
                 Spacer()
-                Text("الإصدار 2.1")
+                Text("الإصدار 2.2")
                     .foregroundColor(.secondary)
             }
             Text("قائمتك ومفاتيحك محفوظة على جهازك فقط.")

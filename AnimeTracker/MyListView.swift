@@ -213,14 +213,7 @@ struct MyListView: View {
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    if store.stremioSyncing {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            Text("جارٍ المزامنة مع Stremio…")
-                                .font(.footnote)
-                                .foregroundColor(.secondary)
-                        }
-                    }
+                    syncStatusCard
 
                     filterChips
                 }
@@ -301,6 +294,73 @@ struct MyListView: View {
             await store.syncStremio()
         }
     }
+
+    /// Tracker-first header: when Stremio last synced (foreground
+    /// or background) and a clear manual sync button.
+    private var syncStatusCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: store.stremioConnected ? "arrow.triangle.2.circlepath.circle.fill" : "link.badge.plus")
+                .font(.title3)
+                .foregroundColor(.purple)
+
+            VStack(alignment: .leading, spacing: 2) {
+                if store.stremioSyncing {
+                    Text("جارٍ المزامنة مع Stremio…")
+                        .font(.subheadline.weight(.semibold))
+                } else if store.stremioConnected {
+                    Text("التتبع التلقائي مفعّل")
+                        .font(.subheadline.weight(.semibold))
+                    Text(lastSyncText)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                } else {
+                    Text("اربط Stremio عشان تنحسب مشاهداتك لحالها")
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("من تبويب الإعدادات، بدون كلمة مرور.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Spacer()
+
+            if store.stremioConnected {
+                Button {
+                    Task { await store.syncStremio() }
+                } label: {
+                    if store.stremioSyncing {
+                        ProgressView()
+                    } else {
+                        Text("زامن الآن")
+                            .font(.footnote.bold())
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.purple)
+                .disabled(store.stremioSyncing)
+            }
+        }
+        .padding(14)
+        .background(Color.purple.opacity(0.10))
+        .cornerRadius(16)
+    }
+
+    private var lastSyncText: String {
+        let dates = [store.lastSyncDate, store.lastBackgroundRefreshDate].compactMap { $0 }
+        guard let latest = dates.max() else {
+            return "لسى ما صارت أول مزامنة."
+        }
+        return "آخر مزامنة: \(Self.syncDateFormatter.string(from: latest))"
+    }
+
+    private static let syncDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title)

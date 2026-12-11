@@ -235,8 +235,7 @@ struct StatsView: View {
     // MARK: Body
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
+        ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     if store.watchEvents.isEmpty {
                         emptyState
@@ -252,7 +251,6 @@ struct StatsView: View {
                 .padding()
             }
             .navigationTitle("إحصائيات")
-        }
     }
 
     // MARK: - Empty state

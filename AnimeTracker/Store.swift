@@ -1,5 +1,16 @@
 import Foundation
 
+/// Optional built-in OAuth client ids. Empty for now: the user
+/// creates their own AniList/MyAnimeList API app and pastes its
+/// Client ID in Settings. If these are filled in a future build,
+/// login works with one tap and the Client ID fields disappear
+/// from Settings. Client ids are not secrets; never put a client
+/// secret or token here.
+enum EmbeddedClientIDs {
+    static let anilist = ""
+    static let myAnimeList = ""
+}
+
 /// App state: the local anime list, the per-episode watch history,
 /// API credentials (Keychain), Stremio sync, AniList/MyAnimeList sync
 /// and local notifications. Entries and events persist as JSON in
@@ -46,6 +57,22 @@ final class Store: ObservableObject {
     }
 
     @Published private(set) var notificationsAuthorized: Bool = false
+    /// Last time a background refresh ran (nil if never).
+    @Published private(set) var lastBackgroundRefreshDate: Date?
+
+    /// The AniList client id actually used for login: the built-in
+    /// one when present, otherwise the one saved in Settings.
+    var effectiveAniListClientId: String {
+        EmbeddedClientIDs.anilist.isEmpty ? anilistClientId : EmbeddedClientIDs.anilist
+    }
+
+    var hasEmbeddedAniListClientId: Bool { !EmbeddedClientIDs.anilist.isEmpty }
+
+    var effectiveMALClientId: String {
+        EmbeddedClientIDs.myAnimeList.isEmpty ? malClientId : EmbeddedClientIDs.myAnimeList
+    }
+
+    var hasEmbeddedMALClientId: Bool { !EmbeddedClientIDs.myAnimeList.isEmpty }
 
     private static let tmdbKeyAccount = "tmdbApiKey"
     private static let stremioAuthAccount = "stremioAuthKey"
@@ -56,6 +83,7 @@ final class Store: ObservableObject {
     private static let anilistClientIdKey = "anilistClientId"
     private static let malClientIdKey = "malClientId"
     private static let lastSyncDateKey = "lastStremioSyncDate"
+    private static let lastBackgroundRefreshDateKey = "lastBackgroundRefreshDate"
 
     private let tmdbService = TMDBService()
     private let stremioService = StremioService()
@@ -75,6 +103,9 @@ final class Store: ObservableObject {
         malClientId = UserDefaults.standard.string(forKey: Self.malClientIdKey) ?? ""
         let storedDate = UserDefaults.standard.double(forKey: Self.lastSyncDateKey)
         lastSyncDate = storedDate > 0 ? Date(timeIntervalSince1970: storedDate) : nil
+        let storedBackgroundDate = UserDefaults.standard.double(forKey: Self.lastBackgroundRefreshDateKey)
+        lastBackgroundRefreshDate = storedBackgroundDate > 0
+            ? Date(timeIntervalSince1970: storedBackgroundDate) : nil
         Task { await refreshNotificationStatus() }
     }
 
@@ -316,6 +347,7 @@ final class Store: ObservableObject {
         } else if updated.watchedEpisodes < oldCount {
             trimEvents(entryId: updated.id, to: updated.watchedEpisodes)
         }
+        Task { await refreshNotifications() }
     }
 
     /// Sets progress directly (episode grid taps). Tapping episode N
@@ -598,7 +630,7 @@ final class Store: ObservableObject {
     func loginAniList() async {
         guard !anilistLoggingIn else { return }
         anilistClientId = anilistClientId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !anilistClientId.isEmpty else {
+        guard !effectiveAniListClientId.isEmpty else {
             anilistMessage = "أدخل Client ID الخاص بـ AniList أولًا."
             return
         }
@@ -606,7 +638,7 @@ final class Store: ObservableObject {
         anilistMessage = "جارٍ تسجيل الدخول إلى AniList…"
         defer { anilistLoggingIn = false }
         do {
-            let token = try await oauthService.loginAniList(clientId: anilistClientId)
+            let token = try await oauthService.loginAniList(clientId: effectiveAniListClientId)
             saveAniListToken(token)
             anilistMessage = "تم تسجيل الدخول إلى AniList بنجاح. اضغط مزامنة لرفع قائمتك."
         } catch let error as OAuthError {
@@ -660,7 +692,7 @@ final class Store: ObservableObject {
     func loginMyAnimeList() async {
         guard !malLoggingIn else { return }
         malClientId = malClientId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !malClientId.isEmpty else {
+        guard !effectiveMALClientId.isEmpty else {
             malMessage = "أدخل Client ID الخاص بـ MyAnimeList أولًا."
             return
         }
@@ -668,7 +700,7 @@ final class Store: ObservableObject {
         malMessage = "جارٍ تسجيل الدخول إلى MyAnimeList…"
         defer { malLoggingIn = false }
         do {
-            let tokens = try await oauthService.loginMyAnimeList(clientId: malClientId)
+            let tokens = try await oauthService.loginMyAnimeList(clientId: effectiveMALClientId)
             saveMALTokens(tokens)
             malMessage = "تم تسجيل الدخول إلى MyAnimeList بنجاح. اضغط مزامنة لرفع قائمتك."
         } catch let error as OAuthError {
@@ -693,13 +725,13 @@ final class Store: ObservableObject {
             return token
         }
         guard let refreshToken = Keychain.load(account: Self.malRefreshTokenAccount),
-              !malClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+              !effectiveMALClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             malMessage = "انتهت جلسة MyAnimeList. سجّل الدخول من جديد."
             return nil
         }
         do {
             let tokens = try await oauthService.refreshMyAnimeList(
-                clientId: malClientId,
+                clientId: effectiveMALClientId,
                 refreshToken: refreshToken
             )
             // MAL may rotate the refresh token; keep the old one if
@@ -732,6 +764,7 @@ final class Store: ObservableObject {
 
         let outcome = await externalSyncService.syncAniList(token: token, entries: entries)
         applyExternalIds(outcome)
+        await refreshNotifications()
         anilistMessage = Self.externalMessage(service: "AniList", outcome: outcome)
     }
 
@@ -745,6 +778,7 @@ final class Store: ObservableObject {
 
         let outcome = await externalSyncService.syncMyAnimeList(token: token, entries: entries)
         applyExternalIds(outcome)
+        await refreshNotifications()
         malMessage = Self.externalMessage(service: "MyAnimeList", outcome: outcome)
     }
 
@@ -773,6 +807,32 @@ final class Store: ObservableObject {
             message += " تعذّرت مزامنة: " + outcome.failures.joined(separator: "، ") + "."
         }
         return message
+    }
+
+    // MARK: - Background refresh
+
+    /// Work performed by the BGAppRefreshTask: Stremio sync when
+    /// linked (which also refreshes TMDB air dates), otherwise just
+    /// TMDB air dates, then a full notification reschedule (which
+    /// also resets the day-6 signing reminder). Returns false only
+    /// when the system expired the task mid-run.
+    func performBackgroundRefresh() async -> Bool {
+        if stremioConnected {
+            await syncStremio()
+        } else {
+            await refreshNextEpisodeInfo()
+        }
+        if Task.isCancelled { return false }
+        await refreshNotifications()
+        if Task.isCancelled { return false }
+        lastBackgroundRefreshDate = Date()
+        if let lastBackgroundRefreshDate {
+            UserDefaults.standard.set(
+                lastBackgroundRefreshDate.timeIntervalSince1970,
+                forKey: Self.lastBackgroundRefreshDateKey
+            )
+        }
+        return true
     }
 
     // MARK: - Stremio sync

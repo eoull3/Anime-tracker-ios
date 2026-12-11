@@ -2,8 +2,11 @@ import Foundation
 import UserNotifications
 
 /// Local notifications for Anitr:
-/// - a new-episode alert on the air date of the next episode, and
-/// - a gentle "forgot this anime?" nudge after 14 days without activity.
+/// - a new-episode alert on the air date of the next episode,
+/// - a gentle "forgot this anime?" nudge after 14 days without
+///   activity, and
+/// - a signing-renewal reminder 6 days after the last refresh, so
+///   a free-account SideStore signature (7 days) is renewed in time.
 ///
 /// Identifiers are stable per entry (`anitr.next.<id>` /
 /// `anitr.stale.<id>`), and every refresh first removes all pending
@@ -59,10 +62,13 @@ enum NotificationService {
 
         // iOS keeps at most 64 pending requests per app; schedule the
         // soonest ones first so the nearest alerts are never dropped.
+        // One slot is always reserved for the signing reminder.
         scheduled.sort { $0.fireDate < $1.fireDate }
-        for item in scheduled.prefix(64) {
+        for item in scheduled.prefix(63) {
             try? await center.add(item.request)
         }
+        let signing = signingRenewalRequest(now: now, calendar: calendar)
+        try? await center.add(signing.request)
     }
 
     // MARK: - Requests
@@ -145,6 +151,29 @@ enum NotificationService {
 
         return (fireDate, makeRequest(
             identifier: "anitr.stale.\(entry.id.uuidString)",
+            content: content,
+            fireDate: fireDate,
+            calendar: calendar
+        ))
+    }
+
+    /// Free Apple ID signing expires after 7 days. This reminder
+    /// fires 6 days after the most recent refresh (app open, sync or
+    /// background run all rebuild notifications), so it only reaches
+    /// the user when the app has not been opened for 6 days — about
+    /// a day before the signature lapses. Stable identifier, so
+    /// every refresh replaces the previous one instead of stacking.
+    private static func signingRenewalRequest(
+        now: Date,
+        calendar: Calendar
+    ) -> (fireDate: Date, request: UNNotificationRequest) {
+        let fireDate = now.addingTimeInterval(6 * 24 * 60 * 60)
+        let content = UNMutableNotificationContent()
+        content.title = "جدّد توقيع Anitr"
+        content.body = "باقي يوم تقريبًا على انتهاء توقيع SideStore (7 أيام بحساب مجاني). افتح SideStore وجدّد التوقيع عشان ما يوقف التطبيق."
+        content.sound = .default
+        return (fireDate, makeRequest(
+            identifier: "anitr.signing.renewal",
             content: content,
             fireDate: fireDate,
             calendar: calendar
