@@ -1807,7 +1807,10 @@ final class Store: ObservableObject {
             entry.totalEpisodes = total
         }
         let seasons = details.seasonInfos
-        if !seasons.isEmpty {
+        // Entries with an IMDb id keep Stremio's (Cinemeta's) season
+        // numbering once it is set, so TMDB never re-splits them.
+        if !seasons.isEmpty,
+           (entry.imdbId ?? "").isEmpty || (entry.seasons ?? []).isEmpty {
             entry.seasons = seasons
         }
         if let specials = details.specialsEpisodeCount {
@@ -3239,6 +3242,48 @@ final class Store: ObservableObject {
         await WorkInfoService().load(for: entry, tmdbApiKey: tmdbApiKey)
     }
 
+    /// Season map in Stremio's (Cinemeta's) numbering, so season N
+    /// here is season N in Stremio. TMDB names/dates are kept for
+    /// seasons that match exactly. Episode numbers stay absolute.
+    static func stremioSeasonInfos(
+        from videos: [CinemetaVideo],
+        keeping old: [SeasonInfo]
+    ) -> [SeasonInfo]? {
+        var counts: [Int: Int] = [:]
+        for video in videos {
+            let season = video.season ?? 1
+            if season > 0 { counts[season, default: 0] += 1 }
+        }
+        guard !counts.isEmpty else { return nil }
+        return counts.keys.sorted().map { season in
+            let count = counts[season] ?? 0
+            let match = old.first {
+                $0.seasonNumber == season && $0.episodeCount == count
+            }
+            return SeasonInfo(
+                seasonNumber: season,
+                episodeCount: count,
+                name: match?.name,
+                airDate: match?.airDate)
+        }
+    }
+
+    /// Aligns an existing entry's season breakdown with Stremio's
+    /// numbering (Cinemeta responses are cached by the service).
+    func alignSeasonsWithStremio(_ entry: AnimeEntry) async {
+        guard !entry.isMovie,
+              let imdbId = entry.imdbId, !imdbId.isEmpty,
+              let meta = try? await stremioService.fetchCinemeta(imdbId: imdbId),
+              let derived = Self.stremioSeasonInfos(
+                from: meta.videos ?? [], keeping: entry.seasons ?? []),
+              let index = entries.firstIndex(where: { $0.id == entry.id }),
+              entries[index].seasons != derived
+        else { return }
+        entries[index].seasons = derived
+        entries[index].normalizeProgress()
+        saveEntries()
+    }
+
     /// Fills a missing story/season breakdown on demand when the
     /// detail screen opens (Nexep 2.7): TMDB first (Arabic story,
     /// English fallback inside TMDBService), then Cinemeta, then
@@ -3247,6 +3292,7 @@ final class Store: ObservableObject {
     /// except the season map/specials which refresh from the
     /// (possibly corrected) TMDB id.
     func enrichEntryDetails(_ entry: AnimeEntry) async {
+        await alignSeasonsWithStremio(entry)
         guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
         var updated = entries[index]
         let needsOverview = updated.overview.trimmingCharacters(
@@ -4029,7 +4075,8 @@ final class Store: ObservableObject {
             watchedEpisodeNumbers: remoteSet.sorted(),
             lastSyncedStremioEpisodeNumbers: remoteSet.sorted(),
             lastStremioFingerprint: fingerprint(for: item),
-            seasons: seasons.isEmpty ? nil : seasons,
+            seasons: Self.stremioSeasonInfos(from: videos, keeping: seasons)
+                ?? (seasons.isEmpty ? nil : seasons),
             mediaKind: MediaKind.anime.rawValue,
             isFilmFormat: isMovie,
             firstAirYear: tmdbDetails?.firstAirYear ?? tmdbMovie?.releaseYear ?? cinemeta?.releaseYear,
