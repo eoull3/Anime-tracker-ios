@@ -26,7 +26,8 @@ enum SequelCheckService {
 
         let knownAniListIds = Set(entries.compactMap(\.anilistId))
         let completed = entries.filter {
-            ($0.status == .completed || $0.isFinished)
+            $0.isAnime
+                && ($0.status == .completed || $0.isFinished)
                 && $0.anilistId != nil
                 && !$0.isHiddenFromTracking
         }

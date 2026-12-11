@@ -114,7 +114,10 @@ struct WorkInfoService {
             }
         }
 
-        let aniList = await fetchAniListValidated(for: entry)
+        // AniList is anime-only (mediaKind prepared in 3.1).
+        let aniList: (media: AniListResponse.Media?, uncertain: Bool) = entry.isAnime
+            ? await fetchAniListValidated(for: entry)
+            : (media: nil, uncertain: false)
         if aniList.uncertain { uncertain = true }
         if let media = aniList.media {
             mergeAniList(media, into: &info)

@@ -10,6 +10,10 @@ struct ExternalSyncOutcome {
     var updated: Int = 0
     var updatedSegments: Int = 0
     var skippedUnchanged: Int = 0
+    /// Non-anime entries skipped (AniList/MAL are anime-only).
+    /// All current entries are anime; this guards the prepared
+    /// mediaKind structure for a future expansion.
+    var skippedNonAnime: Int = 0
     var failures: [String] = []
     var warnings: [String] = []
     var anilistIds: [UUID: Int] = [:]
@@ -91,6 +95,10 @@ struct ExternalSyncService {
 
         for entry in entries {
             if Task.isCancelled { break }
+            guard entry.isAnime else {
+                outcome.skippedNonAnime += 1
+                continue
+            }
             let fingerprint = Self.fingerprint(for: entry, kind: kind)
             let storedFingerprint = kind == .anilist
                 ? entry.lastAniListUploadFingerprint

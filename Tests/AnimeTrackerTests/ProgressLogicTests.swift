@@ -256,4 +256,45 @@ final class ProgressLogicTests: XCTestCase {
             candidate, source: .stremio, forceStremioReconcile: true)
         XCTAssertEqual(merged.watchedSet, [1, 2])
     }
+
+    // MARK: mediaKind migration (3.1, prepared structure only)
+
+    func testLegacyMediaKindMigratesToAnime() throws {
+        // Pre-3.1 mediaKind meant format: "series" = anime
+        // series, "movie" = anime film, with no isFilmFormat.
+        func decode(_ mediaKind: String) throws -> AnimeEntry {
+            let json = """
+            [{"id":"\(UUID().uuidString)","title":"Old","originalTitle":"",
+              "overview":"","totalEpisodes":1,"watchedEpisodes":0,
+              "status":"plan","rating":0,"favorite":false,"notes":"",
+              "genres":[],"mediaKind":"\(mediaKind)"}]
+            """
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return try decoder.decode([AnimeEntry].self, from: Data(json.utf8))[0]
+        }
+        let series = try decode("series")
+        XCTAssertEqual(series.effectiveKind, .anime)
+        XCTAssertFalse(series.isMovie)
+        let film = try decode("movie")
+        XCTAssertEqual(film.effectiveKind, .anime)
+        XCTAssertTrue(film.isMovie)
+        XCTAssertEqual(film.kindLabel, "فيلم أنمي")
+    }
+
+    func testNewMediaKindRoundTrips() throws {
+        let entry = AnimeEntry(
+            title: "Future", mediaKind: MediaKind.series.rawValue,
+            isFilmFormat: false)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(
+            AnimeEntry.self, from: encoder.encode(entry))
+        XCTAssertEqual(decoded.effectiveKind, .series)
+        XCTAssertFalse(decoded.isMovie)
+        // Nil kind defaults to anime.
+        XCTAssertEqual(AnimeEntry(title: "Default").effectiveKind, .anime)
+    }
 }

@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Foundation
 
 /// Optional built-in OAuth client ids. Empty for now: the user
@@ -176,7 +177,58 @@ final class Store: ObservableObject {
     /// Remote-progress conflicts awaiting adopt/keep (Anitr 2.9).
     @Published private(set) var progressConflicts: [ProgressConflict] = []
 
-    /// Last imported friend list, restored on open.
+    // MARK: Sign in with Apple (Anitr 3.1, local identity only)
+    /// Apple user identifier is in the Keychain; name/email (only
+    /// shared by Apple on first authorization) in UserDefaults.
+    /// No server, no cloud sync — see AppleSignInService.
+    @Published private(set) var appleSignedIn: Bool = false
+    @Published private(set) var appleDisplayName: String?
+    @Published private(set) var appleEmail: String?
+    @Published var appleMessage: String?
+    private let appleSignInService = AppleSignInService()
+
+    // MARK: Profile (Anitr 3.1)
+    /// Editable username, stored locally. Apple name fills it on
+    /// sign-in only when it is still empty.
+    @Published var profileUsername: String = "" {
+        didSet { UserDefaults.standard.set(profileUsername, forKey: Self.profileUsernameKey) }
+    }
+    /// Remote image (poster/backdrop/character of a work in the
+    /// list) chosen for the avatar/banner. A locally saved photo
+    /// (Documents/profile-avatar.jpg / profile-banner.jpg) takes
+    /// precedence when present; choosing a remote image clears it.
+    @Published private(set) var profileAvatarURLString: String?
+    @Published private(set) var profileBannerURLString: String?
+    /// Bumped whenever a local profile image file changes, so
+    /// views re-read it from disk.
+    @Published private(set) var profileImageRevision: Int = 0
+
+    /// Name shown in the home profile header («ضيف» as guest).
+    var profileDisplayName: String {
+        let username = profileUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !username.isEmpty { return username }
+        if let appleDisplayName, !appleDisplayName.isEmpty { return appleDisplayName }
+        if let appleEmail, let prefix = appleEmail.split(separator: "@").first,
+           !prefix.isEmpty {
+            return String(prefix)
+        }
+        return "ضيف"
+    }
+
+    /// Initials for the profile avatar (first letters of the
+    /// first two name words, or «ض» for guest).
+    var profileInitials: String {
+        let words = profileDisplayName
+            .split(separator: " ")
+            .map(String.init)
+            .filter { !$0.isEmpty }
+        guard let first = words.first, let firstLetter = first.first else { return "ض" }
+        if words.count > 1, let secondLetter = words[1].first {
+            return "\(firstLetter)\(secondLetter)"
+        }
+        return String(firstLetter)
+    }
+
     @Published private(set) var savedFriendList: SharedListExport?
 
     /// Smart recommendations («مقترح لك», Anitr 2.5), cached 24h.
@@ -239,6 +291,12 @@ final class Store: ObservableObject {
     private static let traktRefreshTokenAccount = "traktRefreshToken"
     private static let traktTokenExpiryAccount = "traktTokenExpiry"
     private static let dismissedConflictsKey = "dismissedProgressConflictsV1"
+    private static let appleUserIdAccount = "appleUserID"
+    private static let appleNameKey = "appleDisplayNameV1"
+    private static let appleEmailKey = "appleEmailV1"
+    private static let profileUsernameKey = "profileUsernameV1"
+    private static let profileAvatarURLKey = "profileAvatarURLV1"
+    private static let profileBannerURLKey = "profileBannerURLV1"
 
     private let tmdbService = TMDBService()
     private let stremioService = StremioService()
@@ -305,6 +363,12 @@ final class Store: ObservableObject {
         }
         traktClientId = UserDefaults.standard.string(forKey: Self.traktClientIdKey) ?? ""
         traktConnected = Keychain.load(account: Self.traktTokenAccount) != nil
+        appleSignedIn = Keychain.load(account: Self.appleUserIdAccount) != nil
+        appleDisplayName = UserDefaults.standard.string(forKey: Self.appleNameKey)
+        appleEmail = UserDefaults.standard.string(forKey: Self.appleEmailKey)
+        profileUsername = UserDefaults.standard.string(forKey: Self.profileUsernameKey) ?? ""
+        profileAvatarURLString = UserDefaults.standard.string(forKey: Self.profileAvatarURLKey)
+        profileBannerURLString = UserDefaults.standard.string(forKey: Self.profileBannerURLKey)
         savedFriendList = Self.loadFriendList()
         dismissedRecommendationIds = Set(
             UserDefaults.standard.stringArray(forKey: Self.dismissedRecommendationsKey) ?? []
@@ -327,6 +391,189 @@ final class Store: ObservableObject {
         applyTitleLanguage()
         updateWidgetSummary()
         Task { await refreshNotificationStatus() }
+    }
+
+    // MARK: - Sign in with Apple (local identity)
+
+    /// Programmatic flow (home profile header) via
+    /// ASAuthorizationController, requesting name + email.
+    func signInWithApple() {
+        appleMessage = nil
+        appleSignInService.onResult = { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let identity):
+                self.applyAppleIdentity(identity)
+            case .failure(let failure):
+                self.appleMessage = failure.message
+            }
+        }
+        appleSignInService.signIn()
+    }
+
+    /// Completion of the official SignInWithAppleButton in
+    /// Settings (its onRequest sets the same name/email scopes).
+    func handleAppleSignInCompletion(_ result: Result<ASAuthorization, Error>) {
+        switch result {
+        case .success(let authorization):
+            if let identity = AppleSignInService.identity(from: authorization.credential) {
+                applyAppleIdentity(identity)
+            } else {
+                appleMessage = "وصلنا رد غير متوقع من Apple، فما سجّلنا دخول. أكمل كضيف، قائمتك ما تتأثر."
+            }
+        case .failure(let error):
+            appleMessage = AppleSignInService.failureMessage(for: error)
+        }
+    }
+
+    private func applyAppleIdentity(_ identity: AppleIdentity) {
+        Keychain.save(identity.userID, account: Self.appleUserIdAccount)
+        // Apple shares name/email only on the first authorization;
+        // never overwrite a stored value with an absent one.
+        if let name = identity.name {
+            appleDisplayName = name
+            UserDefaults.standard.set(name, forKey: Self.appleNameKey)
+        }
+        if let email = identity.email {
+            appleEmail = email
+            UserDefaults.standard.set(email, forKey: Self.appleEmailKey)
+        }
+        appleSignedIn = true
+        if profileUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let name = identity.name {
+            profileUsername = name
+        }
+        appleMessage = "تم تسجيل الدخول بـ Apple. هذي هوية محلية على جهازك فقط: ما فيه خادم ولا مزامنة سحابية، وقائمتك تبقى على جهازك."
+    }
+
+    /// Signs out locally only: clears the stored Apple identity.
+    /// The list, history and every other connection are untouched,
+    /// and Apple itself is not contacted.
+    func signOutApple() {
+        Keychain.delete(account: Self.appleUserIdAccount)
+        UserDefaults.standard.removeObject(forKey: Self.appleNameKey)
+        UserDefaults.standard.removeObject(forKey: Self.appleEmailKey)
+        appleSignedIn = false
+        appleDisplayName = nil
+        appleEmail = nil
+        appleMessage = "تم تسجيل الخروج محليًا. قائمتك وتقدمك ما تغيّروا."
+    }
+
+    /// Checks the stored Apple credential state when the app
+    /// opens / returns to foreground. A revoked or unknown
+    /// credential clears the local identity so the header never
+    /// shows a stale name.
+    func refreshAppleCredentialState() {
+        guard let userID = Keychain.load(account: Self.appleUserIdAccount) else {
+            if appleSignedIn { appleSignedIn = false }
+            return
+        }
+        AppleSignInService.credentialState(forUserID: userID) { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .authorized:
+                self.appleSignedIn = true
+            case .revoked, .notFound:
+                self.signOutApple()
+                self.appleMessage = "تسجيل دخول Apple ما عاد صالح (أُلغي أو حُذف)، فمسحنا الهوية المحلية. قائمتك ما تأثرت وتقدر تسجّل من جديد أو تكمل كضيف."
+            default:
+                // Transferred/unknown states: keep the local
+                // identity rather than guessing.
+                break
+            }
+        }
+    }
+
+    // MARK: - Profile images (avatar + banner)
+
+    private static var profileAvatarFileURL: URL {
+        documentsURL.appendingPathComponent("profile-avatar.jpg")
+    }
+
+    private static var profileBannerFileURL: URL {
+        documentsURL.appendingPathComponent("profile-banner.jpg")
+    }
+
+    /// Local photo file for the avatar, if the user picked one
+    /// from the photo library.
+    var profileAvatarFileURL: URL? {
+        _ = profileImageRevision
+        let url = Self.profileAvatarFileURL
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    var profileBannerFileURL: URL? {
+        _ = profileImageRevision
+        let url = Self.profileBannerFileURL
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    var profileAvatarRemoteURL: URL? {
+        profileAvatarURLString.flatMap(URL.init(string:))
+    }
+
+    var profileBannerRemoteURL: URL? {
+        profileBannerURLString.flatMap(URL.init(string:))
+    }
+
+    /// Chooses a work image (poster/backdrop/character URL) as
+    /// the avatar. Clears any local photo so the choice shows.
+    func setProfileAvatar(remoteURLString: String) {
+        try? FileManager.default.removeItem(at: Self.profileAvatarFileURL)
+        profileAvatarURLString = remoteURLString
+        UserDefaults.standard.set(remoteURLString, forKey: Self.profileAvatarURLKey)
+        profileImageRevision += 1
+    }
+
+    func setProfileBanner(remoteURLString: String) {
+        try? FileManager.default.removeItem(at: Self.profileBannerFileURL)
+        profileBannerURLString = remoteURLString
+        UserDefaults.standard.set(remoteURLString, forKey: Self.profileBannerURLKey)
+        profileImageRevision += 1
+    }
+
+    /// Saves a photo-library image into the app's Documents.
+    /// Returns false when the data could not be written.
+    @discardableResult
+    func setProfileAvatar(imageData: Data) -> Bool {
+        guard (try? imageData.write(to: Self.profileAvatarFileURL, options: [.atomic])) != nil
+        else { return false }
+        profileAvatarURLString = nil
+        UserDefaults.standard.removeObject(forKey: Self.profileAvatarURLKey)
+        profileImageRevision += 1
+        return true
+    }
+
+    @discardableResult
+    func setProfileBanner(imageData: Data) -> Bool {
+        guard (try? imageData.write(to: Self.profileBannerFileURL, options: [.atomic])) != nil
+        else { return false }
+        profileBannerURLString = nil
+        UserDefaults.standard.removeObject(forKey: Self.profileBannerURLKey)
+        profileImageRevision += 1
+        return true
+    }
+
+    func clearProfileAvatar() {
+        try? FileManager.default.removeItem(at: Self.profileAvatarFileURL)
+        profileAvatarURLString = nil
+        UserDefaults.standard.removeObject(forKey: Self.profileAvatarURLKey)
+        profileImageRevision += 1
+    }
+
+    func clearProfileBanner() {
+        try? FileManager.default.removeItem(at: Self.profileBannerFileURL)
+        profileBannerURLString = nil
+        UserDefaults.standard.removeObject(forKey: Self.profileBannerURLKey)
+        profileImageRevision += 1
+    }
+
+    /// Favorite works for the profile page, most recently
+    /// watched first. Hidden entries are excluded, as elsewhere.
+    var favoriteEntries: [AnimeEntry] {
+        visibleEntries
+            .filter { $0.favorite }
+            .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
     }
 
     var hasTMDBKey: Bool {
@@ -705,6 +952,24 @@ final class Store: ObservableObject {
         entries.contains { $0.tmdbId == tmdbId }
     }
 
+    /// Kind-aware TMDB lookup (Anitr 3.1): TMDB TV and movie id
+    /// spaces overlap, so a film and a series can share an id.
+    func contains(tmdbId: Int, kind: MediaKind, isFilmFormat: Bool) -> Bool {
+        entries.contains {
+            $0.tmdbId == tmdbId
+                && $0.effectiveKind == kind
+                && $0.isMovie == isFilmFormat
+        }
+    }
+
+    /// Quick rating from the home «بانتظار تقييمك» card: saves
+    /// immediately, preserving everything else on the entry.
+    func setRating(_ entry: AnimeEntry, rating: Double) {
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        entries[index].rating = min(10, max(0, rating))
+        saveEntries()
+    }
+
     func entry(tmdbId: Int) -> AnimeEntry? {
         entries.first { $0.tmdbId == tmdbId }
     }
@@ -910,6 +1175,7 @@ final class Store: ObservableObject {
         merged.seasons = candidate.seasons ?? existing.seasons
         merged.externalSeasonMappings = existing.externalSeasonMappings
         merged.mediaKind = candidate.mediaKind ?? existing.mediaKind
+        merged.isFilmFormat = candidate.isFilmFormat ?? existing.isFilmFormat
         merged.firstAirYear = candidate.firstAirYear ?? existing.firstAirYear
         merged.englishTitle = candidate.englishTitle ?? existing.englishTitle
         merged.statusManuallySet = existing.statusManuallySet
@@ -1281,7 +1547,8 @@ final class Store: ObservableObject {
         updated.anilistId = nil
         updated.malId = nil
         updated.externalSeasonMappings = nil
-        updated.mediaKind = "series"
+        updated.mediaKind = MediaKind.anime.rawValue
+        updated.isFilmFormat = false
         updated.matchManuallyCorrected = true
         updated.firstAirYear = details?.firstAirYear
         updated.englishTitle = details?.englishName ?? updated.englishTitle
@@ -1381,7 +1648,8 @@ final class Store: ObservableObject {
             entry.englishTitle = english
         }
         if entry.mediaKind == nil {
-            entry.mediaKind = "series"
+            entry.mediaKind = MediaKind.anime.rawValue
+            if entry.isFilmFormat == nil { entry.isFilmFormat = false }
         }
         entry.normalizeProgress()
     }
@@ -2050,6 +2318,9 @@ final class Store: ObservableObject {
 
     private static func externalMessage(service: String, outcome: ExternalSyncOutcome) -> String {
         var message = "تمت مزامنة \(outcome.updated) أنمي (\(outcome.updatedSegments) موسم) مع \(service)، وتُخطّي \(outcome.skippedUnchanged) بدون تغيير."
+        if outcome.skippedNonAnime > 0 {
+            message += " وتُخطّي \(outcome.skippedNonAnime) عمل غير أنمي لأن \(service) للأنمي فقط."
+        }
         if !outcome.warnings.isEmpty {
             message += "\nتنبيهات: " + outcome.warnings.joined(separator: "؛ ") + "."
         }
@@ -2265,7 +2536,8 @@ final class Store: ObservableObject {
                 genres: genres,
                 anilistId: first.anilistId,
                 malId: first.malId,
-                mediaKind: group.count == 1 ? first.mediaKind : "series",
+                mediaKind: MediaKind.anime.rawValue,
+                isFilmFormat: group.count == 1 ? first.isFilmFormat : false,
                 firstAirYear: first.year,
                 englishTitle: first.englishTitle
             )
@@ -2300,7 +2572,8 @@ final class Store: ObservableObject {
             if merged.englishTitle == nil { merged.englishTitle = first.englishTitle }
             if merged.firstAirYear == nil { merged.firstAirYear = first.year }
             if merged.mediaKind == nil {
-                merged.mediaKind = group.count == 1 ? first.mediaKind : "series"
+                merged.mediaKind = MediaKind.anime.rawValue
+                merged.isFilmFormat = group.count == 1 ? first.isFilmFormat : false
             }
         }
         merged.totalEpisodes = max(existing.totalEpisodes, totalEpisodes)
@@ -2453,7 +2726,7 @@ final class Store: ObservableObject {
 
         if hasTMDBKey {
             for seed in seeds {
-                guard let tmdbId = seed.tmdbId, seed.mediaKind != "movie" else { continue }
+                guard let tmdbId = seed.tmdbId, !seed.isMovie else { continue }
                 guard let shows = try? await tmdbService.recommendations(
                     apiKey: tmdbApiKey, id: tmdbId
                 ) else { continue }
@@ -2484,7 +2757,8 @@ final class Store: ObservableObject {
                         year: show.year.flatMap(Int.init),
                         voteAverage: show.voteAverage,
                         totalEpisodes: 0,
-                        mediaKind: "series",
+                        mediaKind: MediaKind.anime.rawValue,
+                        isFilmFormat: false,
                         reason: reason,
                         score: score
                     )
@@ -2525,7 +2799,8 @@ final class Store: ObservableObject {
                         year: item.year,
                         voteAverage: nil,
                         totalEpisodes: item.totalEpisodes,
-                        mediaKind: item.mediaKind,
+                        mediaKind: MediaKind.anime.rawValue,
+                        isFilmFormat: item.isFilmFormat,
                         reason: "مقترح من AniList بناءً على «\(seedTitle)» وذوقك",
                         score: 8 + affinity
                     )
@@ -2639,7 +2914,12 @@ final class Store: ObservableObject {
             genres: recommendation.genres,
             anilistId: recommendation.anilistId,
             malId: recommendation.malId,
-            mediaKind: recommendation.mediaKind,
+            // Cached pre-3.1 recommendations stored format
+            // ("series"/"movie") for anime; all recommendations
+            // are anime, so only the film flag carries over.
+            mediaKind: MediaKind.anime.rawValue,
+            isFilmFormat: recommendation.isFilmFormat
+                ?? (recommendation.mediaKind == "movie"),
             firstAirYear: recommendation.year,
             englishTitle: recommendation.englishTitle
         )
@@ -2699,7 +2979,8 @@ final class Store: ObservableObject {
             genres: genres,
             episodeRuntimeMinutes: details?.episodeRunTime?.first,
             seasons: (details?.seasonInfos.isEmpty ?? true) ? nil : details?.seasonInfos,
-            mediaKind: "series",
+            mediaKind: MediaKind.anime.rawValue,
+            isFilmFormat: false,
             firstAirYear: details?.firstAirYear,
             englishTitle: details?.englishName,
             specialsEpisodeCount: details?.specialsEpisodeCount
@@ -3366,7 +3647,8 @@ final class Store: ObservableObject {
             status: watched > 0 ? .watching : .plan,
             lastWatched: item.lastWatched
         )
-        entry.mediaKind = isMovie ? "movie" : "series"
+        entry.mediaKind = MediaKind.anime.rawValue
+        entry.isFilmFormat = isMovie
         entry.normalizeProgress()
         addOrUpdate(entry, source: .manual)
         unmatchedItems.removeAll { $0.id == item.id }
@@ -3576,7 +3858,8 @@ final class Store: ObservableObject {
             lastSyncedStremioEpisodeNumbers: remoteSet.sorted(),
             lastStremioFingerprint: fingerprint(for: item),
             seasons: seasons.isEmpty ? nil : seasons,
-            mediaKind: isMovie ? "movie" : "series",
+            mediaKind: MediaKind.anime.rawValue,
+            isFilmFormat: isMovie,
             firstAirYear: tmdbDetails?.firstAirYear ?? tmdbMovie?.releaseYear ?? cinemeta?.releaseYear,
             englishTitle: englishCandidate,
             arabicTitle: arabicCandidate

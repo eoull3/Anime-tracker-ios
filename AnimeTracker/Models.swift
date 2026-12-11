@@ -32,6 +32,44 @@ enum WatchStatus: String, Codable, CaseIterable, Identifiable, Equatable {
     }
 }
 
+/// Work kind (Anitr 3.1): the app is no longer anime-only.
+/// Stored in `AnimeEntry.mediaKind` as the raw value; nil/legacy
+/// entries are anime (see the migration in `AnimeEntry.init(from:)`).
+/// An anime film is `.anime` with `isFilmFormat == true`; `.movie`
+/// is a live-action (non-anime) film and `.series` a live-action
+/// (non-anime) series.
+enum MediaKind: String, Codable, CaseIterable, Identifiable, Equatable {
+    case anime
+    case series
+    case movie
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .anime: return "أنمي"
+        case .series: return "مسلسل"
+        case .movie: return "فيلم"
+        }
+    }
+
+    var pluralLabel: String {
+        switch self {
+        case .anime: return "أنمي"
+        case .series: return "مسلسلات"
+        case .movie: return "أفلام"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .anime: return "sparkles.tv.fill"
+        case .series: return "tv.fill"
+        case .movie: return "film.fill"
+        }
+    }
+}
+
 // MARK: - Library entry
 
 /// One TMDB season's episode range, used to split absolute progress
@@ -153,8 +191,17 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     var seasons: [SeasonInfo]?
     /// Cached per-season AniList/MAL ids from chain resolution.
     var externalSeasonMappings: [ExternalSeasonMapping]?
-    /// "series" or "movie" when known (anime films are one episode).
+    /// "anime" / "series" / "movie" (Anitr 3.1). Nil means anime:
+    /// every pre-3.1 entry is anime. Legacy pre-3.1 values were
+    /// "series" (anime series) / "movie" (anime film) and are
+    /// migrated on decode using `isFilmFormat` below.
     var mediaKind: String?
+    /// True for a film-format work: an anime film
+    /// (`mediaKind == "anime"`) or a live-action movie
+    /// (`mediaKind == "movie"`). Optional for backward-compatible
+    /// JSON; its absence is exactly how legacy "series"/"movie"
+    /// values are recognised and migrated to anime on decode.
+    var isFilmFormat: Bool?
     var firstAirYear: Int?
     var englishTitle: String?
     /// True after the user corrected the TMDB match by hand; sync
@@ -220,6 +267,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         seasons: [SeasonInfo]? = nil,
         externalSeasonMappings: [ExternalSeasonMapping]? = nil,
         mediaKind: String? = nil,
+        isFilmFormat: Bool? = nil,
         firstAirYear: Int? = nil,
         englishTitle: String? = nil,
         matchManuallyCorrected: Bool? = nil,
@@ -262,6 +310,16 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         self.seasons = seasons
         self.externalSeasonMappings = externalSeasonMappings
         self.mediaKind = mediaKind
+        // New-code invariant: a live-action movie is always film
+        // format, a live-action series never is. Anime entries
+        // pass isFilmFormat explicitly (film vs series).
+        if mediaKind == MediaKind.movie.rawValue {
+            self.isFilmFormat = true
+        } else if mediaKind == MediaKind.series.rawValue {
+            self.isFilmFormat = false
+        } else {
+            self.isFilmFormat = isFilmFormat
+        }
         self.firstAirYear = firstAirYear
         self.englishTitle = englishTitle
         self.matchManuallyCorrected = matchManuallyCorrected
@@ -284,7 +342,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         case episodeRuntimeMinutes, reminderSnoozedUntil
         case watchedEpisodeNumbers, statusManuallySet
         case lastSyncedStremioEpisodeNumbers, lastStremioFingerprint
-        case seasons, externalSeasonMappings, mediaKind
+        case seasons, externalSeasonMappings, mediaKind, isFilmFormat
         case firstAirYear, englishTitle, matchManuallyCorrected
         case lastAniListUploadFingerprint, lastMALUploadFingerprint
         case hiddenFromTracking, manuallyRemovedEpisodeNumbers, upcomingEpisodes
@@ -329,7 +387,29 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         seasons = try container.decodeIfPresent([SeasonInfo].self, forKey: .seasons)
         externalSeasonMappings = try container.decodeIfPresent(
             [ExternalSeasonMapping].self, forKey: .externalSeasonMappings)
-        mediaKind = try container.decodeIfPresent(String.self, forKey: .mediaKind)
+        // Anitr 3.1 migration: pre-3.1 mediaKind meant format
+        // ("series" = anime series, "movie" = anime film) and
+        // isFilmFormat did not exist. New entries always store
+        // isFilmFormat for series/movie kinds, so a legacy value
+        // without it is anime, preserving the film distinction.
+        let rawMediaKind = try container.decodeIfPresent(String.self, forKey: .mediaKind)
+        let storedFilmFormat = try container.decodeIfPresent(Bool.self, forKey: .isFilmFormat)
+        if storedFilmFormat == nil {
+            switch rawMediaKind {
+            case "movie":
+                mediaKind = MediaKind.anime.rawValue
+                isFilmFormat = true
+            case "series":
+                mediaKind = MediaKind.anime.rawValue
+                isFilmFormat = false
+            default:
+                mediaKind = rawMediaKind
+                isFilmFormat = nil
+            }
+        } else {
+            mediaKind = rawMediaKind
+            isFilmFormat = storedFilmFormat
+        }
         firstAirYear = try container.decodeIfPresent(Int.self, forKey: .firstAirYear)
         englishTitle = try container.decodeIfPresent(String.self, forKey: .englishTitle)
         matchManuallyCorrected = try container.decodeIfPresent(Bool.self, forKey: .matchManuallyCorrected)
@@ -430,7 +510,26 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         return watchedEpisodes > 0 ? Set(1...watchedEpisodes) : []
     }
 
-    var isMovie: Bool { mediaKind == "movie" }
+    /// Effective work kind; nil/unknown stored values are anime,
+    /// so every pre-3.1 entry stays anime unless classified.
+    var effectiveKind: MediaKind {
+        mediaKind.flatMap(MediaKind.init(rawValue:)) ?? .anime
+    }
+
+    var isAnime: Bool { effectiveKind == .anime }
+
+    /// Film-format work (anime film or live-action movie): one
+    /// "episode", a runtime instead of an episode list. This is
+    /// the pre-3.1 `isMovie` meaning, preserved for anime films.
+    var isMovie: Bool {
+        effectiveKind == .movie || isFilmFormat == true
+    }
+
+    /// Display label for the kind, distinguishing anime films.
+    var kindLabel: String {
+        if effectiveKind == .anime, isMovie { return "فيلم أنمي" }
+        return effectiveKind.label
+    }
 
     /// Highest watched episode number, if any.
     var lastWatchedEpisode: Int? { watchedSet.max() }
@@ -743,7 +842,11 @@ struct Recommendation: Codable, Identifiable, Equatable {
     var year: Int?
     var voteAverage: Double?
     var totalEpisodes: Int
+    /// "anime" / "series" / "movie" (Anitr 3.1); cached pre-3.1
+    /// values "series"/"movie" meant anime series/film and are
+    /// interpreted as anime when added (see Store).
     var mediaKind: String?
+    var isFilmFormat: Bool? = nil
     /// Arabic explanation, e.g. «لأنك قيّمت X عاليًا».
     var reason: String
     var score: Double
@@ -849,6 +952,9 @@ struct TMDBListResponse: Decodable {
     }
 }
 
+/// One TMDB list result, unified across TV and movie payloads
+/// (Anitr 3.1): TV uses name/first_air_date, movies use
+/// title/release_date, and search/multi adds media_type.
 struct TMDBShow: Codable, Identifiable, Equatable {
     var id: Int
     var name: String?
@@ -861,6 +967,12 @@ struct TMDBShow: Codable, Identifiable, Equatable {
     var genreIds: [Int]?
     var voteAverage: Double?
     var popularity: Double?
+    var title: String?
+    var originalTitle: String?
+    var releaseDate: String?
+    /// "tv" / "movie" from search/multi; nil on discover/search
+    /// endpoints where the endpoint itself implies the type.
+    var mediaType: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -874,17 +986,55 @@ struct TMDBShow: Codable, Identifiable, Equatable {
         case genreIds = "genre_ids"
         case voteAverage = "vote_average"
         case popularity
+        case title
+        case originalTitle = "original_title"
+        case releaseDate = "release_date"
+        case mediaType = "media_type"
+    }
+
+    var backdropURL: URL? {
+        guard let backdropPath, !backdropPath.isEmpty else { return nil }
+        let path = backdropPath.hasPrefix("/") ? backdropPath : "/" + backdropPath
+        return URL(string: "https://image.tmdb.org/t/p/w780" + path)
     }
 
     var displayTitle: String {
         if let name, !name.isEmpty { return name }
-        return originalName ?? "بدون عنوان"
+        if let title, !title.isEmpty { return title }
+        return originalName ?? originalTitle ?? "بدون عنوان"
+    }
+
+    var originalDisplayTitle: String {
+        originalName ?? originalTitle ?? ""
     }
 
     var year: String? {
-        guard let firstAirDate, firstAirDate.count >= 4 else { return nil }
-        return String(firstAirDate.prefix(4))
+        let date = firstAirDate ?? releaseDate
+        guard let date, date.count >= 4 else { return nil }
+        return String(date.prefix(4))
     }
+
+    /// Japanese animation (genre 16 + original language ja):
+    /// the same rule Stremio sync has always used for anime.
+    var isJapaneseAnimation: Bool {
+        (genreIds ?? []).contains(16) && originalLanguage == "ja"
+    }
+
+    /// True when this result is a film (movie payload), as
+    /// opposed to a TV series. Discover/search callers that hit
+    /// a movie endpoint set `mediaType` when TMDB omits it.
+    var isFilmResult: Bool { mediaType == "movie" }
+
+    /// Classified kind: Japanese animation is anime (series or
+    /// film), other films are movies, other TV is series.
+    var inferredKind: MediaKind {
+        if isJapaneseAnimation { return .anime }
+        return isFilmResult ? .movie : .series
+    }
+
+    /// Stable identity across the TV/movie id spaces, which
+    /// overlap numerically on TMDB.
+    var kindScopedId: String { "\(isFilmResult ? "movie" : "tv")-\(id)" }
 
     var posterURL: URL? {
         guard let posterPath, !posterPath.isEmpty else { return nil }
@@ -957,6 +1107,7 @@ struct TMDBDetails: Codable, Identifiable, Equatable {
     var originalLanguage: String?
     var overview: String?
     var posterPath: String?
+    var backdropPath: String?
     var firstAirDate: String?
     var genres: [TMDBGenre]?
     var numberOfEpisodes: Int?
@@ -987,6 +1138,7 @@ struct TMDBDetails: Codable, Identifiable, Equatable {
         case originalLanguage = "original_language"
         case overview
         case posterPath = "poster_path"
+        case backdropPath = "backdrop_path"
         case firstAirDate = "first_air_date"
         case genres
         case numberOfEpisodes = "number_of_episodes"
@@ -1159,6 +1311,8 @@ struct TMDBMovie: Codable, Identifiable, Equatable {
     var posterPath: String?
     var releaseDate: String?
     var genreIds: [Int]?
+    var voteAverage: Double?
+    var popularity: Double?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1169,6 +1323,12 @@ struct TMDBMovie: Codable, Identifiable, Equatable {
         case posterPath = "poster_path"
         case releaseDate = "release_date"
         case genreIds = "genre_ids"
+        case voteAverage = "vote_average"
+        case popularity
+    }
+
+    var isJapaneseAnimation: Bool {
+        (genreIds ?? []).contains(16) && originalLanguage == "ja"
     }
 
     var displayTitle: String {
@@ -1381,6 +1541,10 @@ struct CinemetaMeta: Codable {
         let countryList = (country ?? []).map { $0.lowercased() }
         return genreList.contains("animation")
             && countryList.contains(where: { $0.contains("japan") })
+    }
+
+    var isAnimation: Bool {
+        (genres ?? []).contains { $0.lowercased() == "animation" }
     }
 }
 

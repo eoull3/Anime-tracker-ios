@@ -75,6 +75,8 @@ struct TMDBService {
 
     /// Popular Japanese animation, most popular first.
     /// Falls back to English results if Arabic returns nothing.
+    /// (Series/movies expansion is deferred beyond 3.1; only the
+    /// optional `mediaKind` structure was prepared in Models.)
     func discoverAnime(apiKey: String, page: Int = 1) async throws -> TMDBListResponse {
         let arabic = try await discover(apiKey: apiKey, page: page, language: "ar-SA")
         if !arabic.results.isEmpty {

@@ -19,7 +19,8 @@ struct ImportedAnime: Identifiable, Equatable {
     var status: WatchStatus
     var rating: Double // 0...10, 0 = unrated
     var year: Int?
-    var mediaKind: String? // "series" or "movie"
+    var mediaKind: String? // always "anime" (AniList/MAL are anime-only)
+    var isFilmFormat: Bool = false
     var sequelExternalIds: [Int] // ids in same service
     var prequelExternalIds: [Int]
 
@@ -274,7 +275,8 @@ struct ExternalImportService {
             status: status,
             rating: clampedRating(rating),
             year: media.seasonYear,
-            mediaKind: mediaKind(fromAniListFormat: media.format),
+            mediaKind: MediaKind.anime.rawValue,
+            isFilmFormat: media.format == "MOVIE",
             sequelExternalIds: deduplicated(sequels),
             prequelExternalIds: deduplicated(prequels)
         )
@@ -312,7 +314,8 @@ struct ExternalImportService {
             status: watchStatus(fromMAL: listStatus?.status) ?? .plan,
             rating: clampedRating(listStatus?.score ?? 0),
             year: node.startSeason?.year,
-            mediaKind: mediaKind(fromMALType: node.mediaType),
+            mediaKind: MediaKind.anime.rawValue,
+            isFilmFormat: node.mediaType?.lowercased() == "movie",
             sequelExternalIds: deduplicated(sequels),
             prequelExternalIds: deduplicated(prequels)
         )
@@ -338,16 +341,6 @@ struct ExternalImportService {
         case "dropped": return .dropped
         default: return nil
         }
-    }
-
-    private static func mediaKind(fromAniListFormat format: String?) -> String? {
-        guard let format = nonEmpty(format) else { return nil }
-        return format == "MOVIE" ? "movie" : "series"
-    }
-
-    private static func mediaKind(fromMALType mediaType: String?) -> String? {
-        guard let mediaType = nonEmpty(mediaType) else { return nil }
-        return mediaType.lowercased() == "movie" ? "movie" : "series"
     }
 
     private static func clampedRating(_ rating: Double) -> Double {

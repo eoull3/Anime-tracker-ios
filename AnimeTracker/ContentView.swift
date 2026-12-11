@@ -18,7 +18,8 @@ struct ContentView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            HomeView(onOpenSettings: { selectedTab = 4 })
+            HomeView(onOpenSettings: { selectedTab = 4 },
+                     onOpenSchedule: { selectedTab = 2 })
                 .tabItem {
                     Label("الرئيسية", systemImage: "house.fill")
                 }
@@ -54,6 +55,7 @@ struct ContentView: View {
         .preferredColorScheme(colorScheme)
         .environment(\.layoutDirection, store.interfaceDirection == "ltr" ? .leftToRight : .rightToLeft)
         .onAppear {
+            store.refreshAppleCredentialState()
             store.syncStremioIfConnected()
             Task {
                 await store.refreshNotificationStatus()
@@ -69,6 +71,7 @@ struct ContentView: View {
         .onChange(of: scenePhase) { phase in
             switch phase {
             case .active:
+                store.refreshAppleCredentialState()
                 store.syncStremioIfConnected()
                 Task {
                     await store.refreshNotifications()

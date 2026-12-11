@@ -8,6 +8,73 @@ struct AnimePosterView: View {
     var width: CGFloat
     var height: CGFloat
 
+    /// Completed works still waiting for a rating (3.1).
+    private var awaitingRating: [AnimeEntry] {
+        store.visibleEntries
+            .filter { ($0.status == .completed || $0.isFinished) && $0.rating == 0 }
+            .sorted { ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast) }
+    }
+
+    private var animeFilmCount: Int {
+        store.visibleEntries.filter { $0.isMovie }.count
+    }
+
+    private var knownWatchMinutes: Int {
+        let runtimeById = Dictionary(
+            store.entries.map { ($0.id, $0.episodeRuntimeMinutes) },
+            uniquingKeysWith: { first, _ in first })
+        return store.watchEvents
+            .filter { $0.isHistorical != true }
+            .reduce(0) { total, event in
+                total + (event.durationMinutes ?? runtimeById[event.entryId] ?? 0)
+            }
+    }
+
+    /// Episodes airing today (notification badge).
+    private var airingTodayCount: Int {
+        upcomingItems.filter { Calendar.current.isDateInToday($0.airDate) }.count
+    }
+
+    private struct WeekDay: Identifiable {
+        let day: Date
+        let items: [UpcomingItem]
+        var id: Date { day }
+    }
+
+    /// Today + 6 days, each with its upcoming episodes (3.1
+    /// weekly schedule cards). Uses every dated upcoming episode,
+    /// not just the nearest per entry.
+    private var weekDays: [WeekDay] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        var byDay: [Date: [UpcomingItem]] = [:]
+        for entry in store.visibleEntries
+        where entry.status == .watching || entry.status == .plan {
+            var candidates: [(episode: Int, airDate: Date)] =
+                (entry.upcomingEpisodes ?? []).map { ($0.episode, $0.airDate) }
+            if let number = entry.nextEpisodeNumber, let date = entry.nextEpisodeAirDate,
+               !candidates.contains(where: { $0.episode == number }) {
+                candidates.append((number, date))
+            }
+            var seenEpisodes: Set<Int> = []
+            for candidate in candidates
+            where !entry.watchedSet.contains(candidate.episode)
+                && seenEpisodes.insert(candidate.episode).inserted {
+                let day = calendar.startOfDay(for: candidate.airDate)
+                guard let offset = calendar.dateComponents([.day], from: today, to: day).day,
+                      (0..<7).contains(offset) else { continue }
+                byDay[day, default: []].append(
+                    UpcomingItem(entry: entry, episode: candidate.episode, airDate: candidate.airDate))
+            }
+        }
+        return (0..<7).compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today)
+            else { return nil }
+            let items = (byDay[day] ?? []).sorted { $0.airDate < $1.airDate }
+            return WeekDay(day: day, items: items)
+        }
+    }
+
     var body: some View {
         AsyncImage(url: entry.posterURL) { phase in
             switch phase {
@@ -41,15 +108,24 @@ struct AnimePosterView: View {
 
 // MARK: - Home
 
-/// Tracker-first home: Stremio sync status, the latest tracked
-/// episodes (with a «غلط؟» fix), the next episodes to air and the
-/// «نسيت أنمي؟» stale reminders. Hidden entries never appear here.
+/// Tracker-first home (redesigned in 3.1, inspired by general
+/// tracking apps without copying any): profile header with
+/// avatar/username plus notification and settings icons (RTL:
+/// profile at the leading/right edge), a stats strip, «بانتظار
+/// تقييمك» quick rating, a weekly schedule of day cards with
+/// posters, «للمشاهدة» large planned posters, then the existing
+/// tracking sections — all hideable from Settings. Hidden
+/// entries never appear here.
 struct HomeView: View {
     @EnvironmentObject private var store: Store
     /// Switches to the Settings tab (owned by ContentView).
     var onOpenSettings: () -> Void = {}
+    /// Switches to the Schedule tab (owned by ContentView).
+    var onOpenSchedule: () -> Void = {}
 
     @State private var correctionEntry: AnimeEntry?
+    @State private var showingProfile = false
+    @State private var showingUpcoming = false
     @State private var revealedShieldIds: Set<UUID> = []
 
     // MARK: Derived data
@@ -161,6 +237,10 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
+                    profileHeader
+                    if !store.visibleEntries.isEmpty {
+                        statsStrip
+                    }
                     syncStatusBar
 
                     if let recovery = store.dataRecoveryMessage {
@@ -185,6 +265,16 @@ struct HomeView: View {
                         }
                         if store.isHomeSectionVisible("continue"), !continueEntries.isEmpty {
                             continueSection
+                        }
+                        if store.isHomeSectionVisible("rating"), !awaitingRating.isEmpty {
+                            ratingSection
+                        }
+                        if store.isHomeSectionVisible("weekly"),
+                           weekDays.contains(where: { !$0.items.isEmpty }) {
+                            weeklySection
+                        }
+                        if store.isHomeSectionVisible("watchlist"), !plannedNotStarted.isEmpty {
+                            watchlistSection
                         }
                         if store.isHomeSectionVisible("recent"), !recentItems.isEmpty {
                             recentSection
@@ -219,6 +309,19 @@ struct HomeView: View {
                 .padding()
             }
             .navigationTitle("الرئيسية")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showingProfile) {
+                NavigationStack {
+                    ProfileView()
+                        .environmentObject(store)
+                }
+            }
+            .sheet(isPresented: $showingUpcoming) {
+                NavigationStack {
+                    upcomingSheet
+                        .environmentObject(store)
+                }
+            }
             .refreshable {
                 await store.syncStremio()
             }
@@ -230,6 +333,323 @@ struct HomeView: View {
                 NavigationStack {
                     MatchCorrectionView(entry: entry)
                 }
+            }
+        }
+    }
+
+    // MARK: - Profile header (3.1)
+
+    /// RTL header: profile (avatar + username) at the leading
+    /// edge — the right in Arabic — then notification and
+    /// settings icons at the trailing edge.
+    private var profileHeader: some View {
+        HStack(spacing: 12) {
+            Button {
+                showingProfile = true
+            } label: {
+                HStack(spacing: 12) {
+                    ProfileAvatarView(size: 56)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.profileDisplayName)
+                            .font(.title3.bold())
+                            .foregroundColor(.primary)
+                            .lineLimit(1)
+                        Text(store.appleSignedIn
+                             ? "مسجّل بـ Apple • اضغط لملفك ومفضلتك"
+                             : "ضيف • اضغط لملفك ومفضلتك")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("فتح الملف الشخصي")
+
+            Spacer()
+
+            Button {
+                showingUpcoming = true
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "bell.fill")
+                        .font(.headline)
+                        .foregroundColor(Color.accentColor)
+                        .frame(width: 44, height: 44)
+                        .background(Color.accentColor.opacity(0.12), in: Circle())
+                    if airingTodayCount > 0 {
+                        Text("\(airingTodayCount)")
+                            .font(.caption2.bold())
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.red, in: Capsule())
+                            .offset(x: 4, y: -4)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("الحلقات القادمة والإشعارات")
+
+            Button {
+                onOpenSettings()
+            } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.headline)
+                    .foregroundColor(Color.accentColor)
+                    .frame(width: 44, height: 44)
+                    .background(Color.accentColor.opacity(0.12), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("فتح الإعدادات")
+        }
+    }
+
+    /// Upcoming episodes sheet behind the bell, with a route to
+    /// notification settings.
+    private var upcomingSheet: some View {
+        List {
+            Section {
+                if upcomingItems.isEmpty {
+                    Text("ما عندنا مواعيد حلقات قادمة للحين. حدّث المواعيد من تبويب «الجدول».")
+                        .foregroundColor(.secondary)
+                } else {
+                    ForEach(upcomingItems.prefix(20)) { item in
+                        HStack(spacing: 12) {
+                            AnimePosterView(entry: item.entry, width: 44, height: 64)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.entry.preferredTitle(language: store.titleLanguage))
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(2)
+                                Text("الحلقة \(item.episode) • \(Self.dateFormatter.string(from: item.airDate))")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Text(airBadgeText(for: item.airDate))
+                                .font(.caption.bold())
+                                .foregroundColor(Color.accentColor)
+                        }
+                    }
+                }
+            } header: {
+                Text("الحلقات القادمة")
+            }
+            Section {
+                Button {
+                    showingUpcoming = false
+                    onOpenSettings()
+                } label: {
+                    Label("إعدادات الإشعارات", systemImage: "bell.badge.fill")
+                }
+                Button {
+                    showingUpcoming = false
+                    onOpenSchedule()
+                } label: {
+                    Label("فتح الجدول الأسبوعي", systemImage: "calendar")
+                }
+            }
+        }
+        .navigationTitle("القادمة")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    // MARK: - Stats strip (3.1)
+
+    private var statsStrip: some View {
+        HStack(spacing: 10) {
+            statTile(value: "\(store.visibleEntries.count)", title: "أعمال",
+                     icon: "play.rectangle.fill")
+            statTile(value: "\(animeFilmCount)", title: "أفلام أنمي",
+                     icon: "film.fill")
+            statTile(value: MonthlySummaryData.formatMinutes(knownWatchMinutes),
+                     title: "وقت مشاهدة", icon: "clock.fill")
+        }
+    }
+
+    private func statTile(value: String, title: String, icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Image(systemName: icon)
+                .foregroundColor(Color.accentColor)
+            Text(value)
+                .font(.title3.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+            Text(title)
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(
+            LinearGradient(
+                colors: [Color.accentColor.opacity(0.16), Color.accentColor.opacity(0.05)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    // MARK: - «بانتظار تقييمك» (3.1)
+
+    private var ratingSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("بانتظار تقييمك", systemImage: "star.fill")
+            ForEach(awaitingRating.prefix(3)) { entry in
+                HStack(spacing: 14) {
+                    NavigationLink {
+                        EntryDetailView(entry: entry)
+                    } label: {
+                        AnimePosterView(entry: entry, width: 58, height: 84)
+                    }
+                    .buttonStyle(.plain)
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(entry.preferredTitle(language: store.titleLanguage))
+                            .font(.headline)
+                            .lineLimit(2)
+                        Text("أكملته ولسى ما قيّمته — كم يستاهل؟")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        HStack(spacing: 6) {
+                            ForEach(1...5, id: \.self) { star in
+                                Button {
+                                    // 5 stars map onto the 0...10
+                                    // rating scale (star × 2).
+                                    store.setRating(entry, rating: Double(star * 2))
+                                } label: {
+                                    Image(systemName: "star")
+                                        .font(.title3)
+                                        .foregroundColor(.yellow)
+                                        .frame(width: 36, height: 36)
+                                        .background(Color.yellow.opacity(0.12), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("تقييم \(star * 2) من 10")
+                            }
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .background(Color.yellow.opacity(0.08))
+                .cornerRadius(18)
+            }
+        }
+    }
+
+    // MARK: - Weekly schedule cards (3.1)
+
+    private var weeklySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                sectionHeader("جدول الأسبوع", systemImage: "calendar")
+                Spacer()
+                Button("الجدول كامل") { onOpenSchedule() }
+                    .font(.footnote.bold())
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(weekDays) { weekDay in
+                        weekDayCard(weekDay)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    private func weekDayCard(_ weekDay: WeekDay) -> some View {
+        let isToday = Calendar.current.isDateInToday(weekDay.day)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(isToday ? "اليوم" : Self.weekdayFormatter.string(from: weekDay.day))
+                    .font(.subheadline.bold())
+                    .foregroundColor(isToday ? .white : .primary)
+                Text(Self.dayNumberFormatter.string(from: weekDay.day))
+                    .font(.caption.bold())
+                    .foregroundColor(isToday ? .white.opacity(0.9) : .secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(isToday ? Color.accentColor : Color.secondary.opacity(0.14),
+                        in: Capsule())
+
+            if weekDay.items.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "moon.zzz")
+                        .foregroundColor(.secondary)
+                    Text("ما فيه حلقات")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .frame(width: 118, height: 150)
+            } else {
+                ForEach(weekDay.items.prefix(2)) { item in
+                    NavigationLink {
+                        EntryDetailView(entry: item.entry)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            AnimePosterView(entry: item.entry, width: 118, height: 150)
+                            Text(item.entry.preferredTitle(language: store.titleLanguage))
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(.primary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            Text("الحلقة \(item.episode)")
+                                .font(.caption2.bold())
+                                .foregroundColor(Color.accentColor)
+                        }
+                        .frame(width: 118, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if weekDay.items.count > 2 {
+                    Text("+\(weekDay.items.count - 2) حلقات ثانية")
+                        .font(.caption2.bold())
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.08))
+        .cornerRadius(18)
+    }
+
+    // MARK: - «للمشاهدة» large planned posters (3.1)
+
+    private var watchlistSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("للمشاهدة", systemImage: "bookmark.fill")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(plannedNotStarted.prefix(12)) { entry in
+                        VStack(alignment: .leading, spacing: 8) {
+                            ZStack(alignment: .topLeading) {
+                                NavigationLink {
+                                    EntryDetailView(entry: entry)
+                                } label: {
+                                    AnimePosterView(entry: entry, width: 168, height: 238)
+                                }
+                                .buttonStyle(.plain)
+                                favoriteHeart(entry)
+                                    .padding(8)
+                            }
+                            Text(entry.preferredTitle(language: store.titleLanguage))
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            Text(entry.isMovie
+                                 ? "فيلم أنمي\(entry.episodeRuntimeMinutes.map { " • \($0) دقيقة" } ?? "")"
+                                 : (entry.totalEpisodes > 0
+                                    ? "\(entry.totalEpisodes) حلقة في مخططك"
+                                    : "في مخططك"))
+                                .font(.caption)
+                                .foregroundColor(Color.accentColor)
+                        }
+                        .frame(width: 168, alignment: .leading)
+                    }
+                }
+                .padding(.vertical, 2)
             }
         }
     }
@@ -931,6 +1351,20 @@ struct HomeView: View {
         let formatter = RelativeDateTimeFormatter()
         formatter.locale = Locale(identifier: "ar_SA")
         formatter.unitsStyle = .full
+        return formatter
+    }()
+
+    private static let weekdayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.dateFormat = "EEEE"
+        return formatter
+    }()
+
+    private static let dayNumberFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.dateFormat = "d MMM"
         return formatter
     }()
 

@@ -87,7 +87,7 @@ enum StremioDeepLink {
     }
 
     private static func destination(for entry: AnimeEntry) -> Destination {
-        let type = entry.mediaKind == "movie" ? "movie" : "series"
+        let type = entry.isMovie ? "movie" : "series"
         guard let id = resolvedId(for: entry) else {
             return .search(query: searchQuery(for: entry))
         }
@@ -121,7 +121,7 @@ enum StremioDeepLink {
     /// Deep link using an id resolved/enriched by the store
     /// (e.g. IMDb id fetched from TMDB just before opening).
     static func url(for entry: AnimeEntry, resolvedId: String) -> URL {
-        let type = entry.mediaKind == "movie" ? "movie" : "series"
+        let type = entry.isMovie ? "movie" : "series"
         var path = "stremio:///detail/\(type)/\(encodedPathComponent(resolvedId))"
         if let video = videoId(for: entry, type: type, id: resolvedId) {
             path += "/\(encodedPathComponent(video))"
@@ -141,7 +141,7 @@ enum StremioDeepLink {
         absolute: Int?,
         resolvedId: String
     ) -> URL {
-        let type = entry.mediaKind == "movie" ? "movie" : "series"
+        let type = entry.isMovie ? "movie" : "series"
         var path = "stremio:///detail/\(type)/\(encodedPathComponent(resolvedId))"
         if type == "movie" {
             path += "/\(encodedPathComponent(resolvedId))"

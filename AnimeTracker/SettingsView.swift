@@ -33,6 +33,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                profileSection
                 connectionStatusSection
                 stremioSection
                 anilistSection
@@ -86,6 +87,38 @@ struct SettingsView: View {
                 pollTask = nil
                 isConnecting = false
             }
+        }
+    }
+
+    // MARK: - Profile + Sign in with Apple (3.1)
+
+    private var profileSection: some View {
+        Section {
+            NavigationLink {
+                ProfileView()
+            } label: {
+                HStack(spacing: 12) {
+                    ProfileAvatarView(size: 52)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.profileDisplayName)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Text("الملف الشخصي والمفضلة والخلفية")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "heart.fill")
+                        .foregroundColor(.pink)
+                    Text("\(store.favoriteEntries.count)")
+                        .font(.caption.bold())
+                        .foregroundColor(.secondary)
+                }
+                .padding(.vertical, 4)
+            }
+            AppleSignInSection()
+        } header: {
+            Text("الملف الشخصي وحساب Apple")
         }
     }
 
@@ -521,6 +554,8 @@ struct SettingsView: View {
 
     private var connectionStatusSection: some View {
         Section {
+            connectionRow(name: "Apple (هوية محلية)", systemImage: "apple.logo",
+                          connected: store.appleSignedIn)
             connectionRow(name: "Stremio", systemImage: "play.tv.fill",
                           connected: store.stremioConnected)
             connectionRow(name: "AniList", systemImage: "list.bullet.rectangle.fill",
@@ -996,6 +1031,9 @@ struct SettingsView: View {
     private static let homeSectionOptions: [(id: String, title: String)] = [
         ("tonight", "ماذا أشاهد الليلة؟"),
         ("continue", "أكمل المشاهدة"),
+        ("rating", "بانتظار تقييمك"),
+        ("weekly", "جدول الأسبوع"),
+        ("watchlist", "للمشاهدة"),
         ("recent", "تم تتبعها مؤخرًا"),
         ("upcoming", "الحلقة القادمة"),
         ("favorites", "مفضلاتي"),
@@ -1270,12 +1308,16 @@ struct SettingsView: View {
             HStack {
                 Text("Anitr")
                 Spacer()
-                Text("الإصدار 3.0")
+                Text("الإصدار 3.1")
                     .foregroundColor(.secondary)
             }
             Text("قائمتك ومفاتيحك محفوظة على جهازك فقط.")
                 .font(.footnote)
                 .foregroundColor(.secondary)
+            Text("جديد 3.1: ملف شخصي بيوزرنيم وصورة وخلفية كبيرة تختارها من بوسترات وخلفيات وشخصيات أعمالك أو من مكتبة صورك، ومفضلتك داخل ملفك، وتسجيل دخول بـ Apple كهوية محلية فقط (بلا خادم ولا مزامنة سحابية، وقدرته تحتاج entitlement قد لا يدعمه توقيع SideStore المجاني)، ورئيسية جديدة برأس ملف وإحصائيات وبطاقة «بانتظار تقييمك» وجدول أسبوعي ببوسترات وقسم «للمشاهدة». توسيع المسلسلات والأفلام الحقيقية مؤجل لتحديث مستقبلي؛ جُهّزت بنية نوع العمل mediaKind فقط وكل أعمالك الحالية تبقى أنمي.")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Text("جديد 3.0: صفحة حلقة كاملة بصورة كبيرة وتقييمات وترجمة نبذة وزر تعليقات عائم، زر مفضلة قصير بنفس ارتفاع زر الحالة، أسماء إنجليزية تصلح العناوين العربية/اليابانية، ومعلومات عمل تتحقق من الهوية وترفض مطابقة عمل آخر (مثل OVA قديم) بدل عرض معلومة خاطئة.")
             Text("جديد 2.9: بطاقات حلقات بصور وعناوين كل حلقة وصفحة تفاصيل للحلقة، تعليقات Trakt، ماذا أشاهد الليلة؟، درع حرق، ما فاتني، تنبيه تتمات، قوائم مخصصة مشتركة، وبطاقة السنة Wrapped. الويدجت وLive Activity غير مفعّلين عمدًا لأن ربطهما يخاطر بتثبيت SideStore المجاني؛ بديلهما إشعار غني بزر تشغيل في Stremio وطبقة بيانات ويدجت جاهزة.")
                 .font(.footnote)

@@ -2,6 +2,9 @@ import SwiftUI
 
 /// Discover/search screen, presented as a sheet from «قائمتي»
 /// (no longer a tab). Owns its navigation stack and close button.
+/// Series/movies expansion is deferred beyond 3.1 (only the
+/// optional `mediaKind` structure was prepared), so this stays
+/// anime-only exactly as before.
 struct DiscoverView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
@@ -276,10 +279,17 @@ struct DiscoverView: View {
         if genres.isEmpty {
             genres = TMDBService.genreNames(for: show.genreIds)
         }
+        let englishTitle = details?.englishName
+            ?? (AnimeEntry.looksJapanese(show.displayTitle)
+                || AnimeEntry.looksArabic(show.displayTitle)
+                ? nil : show.displayTitle)
+        let arabicTitle = [details?.name, show.name]
+            .compactMap { $0 }
+            .first { AnimeEntry.looksArabic($0) }
 
         let entry = AnimeEntry(
             tmdbId: show.id,
-            title: details?.displayTitle ?? show.displayTitle,
+            title: englishTitle ?? details?.displayTitle ?? show.displayTitle,
             originalTitle: details?.originalName ?? show.originalName ?? "",
             posterPath: details?.posterPath ?? show.posterPath,
             overview: details?.overview ?? show.overview ?? "",
@@ -289,9 +299,12 @@ struct DiscoverView: View {
             genres: genres,
             episodeRuntimeMinutes: details?.episodeRunTime?.first,
             seasons: (details?.seasonInfos.isEmpty ?? true) ? nil : details?.seasonInfos,
-            mediaKind: "series",
+            mediaKind: MediaKind.anime.rawValue,
+            isFilmFormat: false,
             firstAirYear: details?.firstAirYear,
-            englishTitle: details?.englishName
+            englishTitle: englishTitle,
+            specialsEpisodeCount: details?.specialsEpisodeCount,
+            arabicTitle: arabicTitle
         )
         store.addOrUpdate(entry)
         addedMessage = "أُضيف «\(entry.title)» إلى قائمتك."
