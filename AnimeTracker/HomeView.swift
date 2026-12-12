@@ -67,6 +67,7 @@ struct HomeView: View {
     @State private var showingUpcoming = false
     @State private var revealedShieldIds: Set<UUID> = []
     @StateObject private var discover = HomeDiscoverModel()
+    @State private var selectedDiscoverItem: HomeALItem?
 
     // MARK: Derived data
 
@@ -366,6 +367,12 @@ struct HomeView: View {
             .sheet(item: $correctionEntry) { entry in
                 NavigationStack {
                     MatchCorrectionView(entry: entry)
+                }
+            }
+            .sheet(item: $selectedDiscoverItem) { item in
+                NavigationStack {
+                    HomeDiscoverPreviewView(item: item)
+                        .environmentObject(store)
                 }
             }
         }
@@ -1545,12 +1552,12 @@ struct HomeView: View {
         }
         .frame(width: 128, alignment: .leading)
 
-        if let url = item.pageURL {
-            Link(destination: url) { card }
-                .buttonStyle(.plain)
-        } else {
+        Button {
+            selectedDiscoverItem = item
+        } label: {
             card
         }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Helpers
@@ -1607,11 +1614,24 @@ struct HomeALItem: Identifiable, Decodable {
     let title: Title
     let coverImage: Cover?
     let averageScore: Int?
-    let siteUrl: String?
+    let description: String?
+    let episodes: Int?
+    let genres: [String]?
+    let seasonYear: Int?
+    let format: String?
+    let bannerImage: String?
+    let duration: Int?
+    let status: String?
 
     var displayTitle: String { title.english ?? title.romaji ?? "—" }
     var coverURL: URL? { coverImage?.large.flatMap { URL(string: $0) } }
-    var pageURL: URL? { siteUrl.flatMap { URL(string: $0) } }
+    var bannerURL: URL? { bannerImage.flatMap { URL(string: $0) } }
+    var cleanDescription: String {
+        (description ?? "")
+            .replacingOccurrences(of: "<br>", with: "\n")
+            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 @MainActor
@@ -1649,7 +1669,14 @@ final class HomeDiscoverModel: ObservableObject {
       title { romaji english }
       coverImage { large }
       averageScore
-      siteUrl
+      description(asHtml: false)
+      episodes
+      genres
+      seasonYear
+      format
+      bannerImage
+      duration
+      status
     }
     """
 
@@ -1684,5 +1711,121 @@ final class HomeDiscoverModel: ObservableObject {
         } catch {
             failed = true
         }
+    }
+}
+
+
+/// In-app preview for AniList discover rows (Nexep 4.2): tapping
+/// «جديد»/popular/top cards stays inside Nexep instead of opening
+/// the AniList website. If already in the list, shows its detail.
+private struct HomeDiscoverPreviewView: View {
+    @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
+    let item: HomeALItem
+    @State private var added = false
+
+    private var existingEntry: AnimeEntry? {
+        store.entries.first { entry in
+            entry.anilistId == item.id
+                || (entry.externalSeasonMappings ?? []).contains { $0.anilistId == item.id }
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let existingEntry, !added {
+                EntryDetailView(entry: existingEntry)
+            } else {
+                preview
+            }
+        }
+    }
+
+    private var preview: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let banner = item.bannerURL ?? item.coverURL {
+                    AsyncImage(url: banner) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFill()
+                        } else {
+                            Color.accentColor.opacity(0.15)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 220)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                }
+                Text(item.displayTitle)
+                    .font(.title2.bold())
+                HStack(spacing: 12) {
+                    if let score = item.averageScore, score > 0 {
+                        Label(String(format: "%.1f", Double(score) / 10.0), systemImage: "star.fill")
+                            .foregroundColor(.yellow)
+                    }
+                    if let year = item.seasonYear {
+                        Label("\(year)", systemImage: "calendar")
+                    }
+                    if let episodes = item.episodes, episodes > 0 {
+                        Label("\(episodes) حلقة", systemImage: "play.rectangle")
+                    }
+                    if let duration = item.duration, duration > 0 {
+                        Label("\(duration) د", systemImage: "clock")
+                    }
+                }
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                if let genres = item.genres, !genres.isEmpty {
+                    Text(genres.joined(separator: " • "))
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                if !item.cleanDescription.isEmpty {
+                    Text("القصة").font(.headline)
+                    Text(item.cleanDescription)
+                        .font(.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button {
+                    addToPlan()
+                } label: {
+                    Label(added ? "في قائمتك ✓" : "إضافة إلى قائمتي", systemImage: added ? "checkmark.circle.fill" : "plus.circle.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(added)
+            }
+            .padding()
+        }
+        .navigationTitle("معاينة")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("إغلاق") { dismiss() }
+            }
+        }
+    }
+
+    private func addToPlan() {
+        let entry = AnimeEntry(
+            title: item.displayTitle,
+            originalTitle: item.title.romaji ?? "",
+            posterPath: item.coverImage?.large,
+            overview: item.cleanDescription,
+            totalEpisodes: item.episodes ?? 0,
+            status: .plan,
+            genres: item.genres ?? [],
+            anilistId: item.id,
+            episodeRuntimeMinutes: item.duration,
+            mediaKind: MediaKind.anime.rawValue,
+            isFilmFormat: item.format == "MOVIE",
+            firstAirYear: item.seasonYear,
+            englishTitle: item.title.english
+        )
+        store.addOrUpdate(entry)
+        added = true
     }
 }
