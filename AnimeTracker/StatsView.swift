@@ -46,6 +46,8 @@ private struct StatsAchievement: Identifiable {
 struct StatsView: View {
     @EnvironmentObject private var store: Store
     @State private var period: StatsPeriod = .month
+    @State private var calendarMonth = Date()
+    @State private var selectedCalendarDay = Calendar.current.startOfDay(for: Date())
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -254,6 +256,7 @@ struct StatsView: View {
                     } else {
                         periodSection
                         dailyActivitySection
+                        watchCalendarSection
                         streakSection
                     }
                     achievementsSection
@@ -466,6 +469,203 @@ struct StatsView: View {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "ar_SA")
         formatter.dateFormat = "EEEEE"
+        return formatter
+    }()
+
+    // MARK: - Watch calendar (Nexep 4.3)
+
+    private var calendarEventsByDay: [Date: [WatchEvent]] {
+        Dictionary(grouping: activityEvents) {
+            Calendar.current.startOfDay(for: $0.date)
+        }
+    }
+
+    private var displayedMonthStart: Date {
+        let calendar = Calendar.current
+        let components = calendar.dateComponents([.year, .month], from: calendarMonth)
+        return calendar.date(from: components) ?? calendar.startOfDay(for: calendarMonth)
+    }
+
+    private var calendarCells: [Date?] {
+        let calendar = Calendar.current
+        let monthStart = displayedMonthStart
+        guard let dayRange = calendar.range(of: .day, in: .month, for: monthStart)
+        else { return [] }
+        let firstWeekday = calendar.component(.weekday, from: monthStart)
+        let leadingBlanks = (firstWeekday - calendar.firstWeekday + 7) % 7
+        var cells: [Date?] = Array(repeating: nil, count: leadingBlanks)
+        for day in dayRange {
+            if let date = calendar.date(byAdding: .day, value: day - 1, to: monthStart) {
+                cells.append(date)
+            }
+        }
+        return cells
+    }
+
+    private var weekdaySymbols: [String] {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ar_SA")
+        let symbols = formatter.veryShortWeekdaySymbols ?? []
+        guard symbols.count == 7 else { return symbols }
+        let start = Calendar.current.firstWeekday - 1
+        return Array(symbols[start...] + symbols[..<start])
+    }
+
+    private var isDisplayedCurrentMonth: Bool {
+        Calendar.current.isDate(displayedMonthStart, equalTo: Date(), toGranularity: .month)
+    }
+
+    private var displayedMonthEvents: [WatchEvent] {
+        let calendar = Calendar.current
+        return activityEvents.filter {
+            calendar.isDate($0.date, equalTo: displayedMonthStart, toGranularity: .month)
+        }
+    }
+
+    private var selectedDayEvents: [WatchEvent] {
+        (calendarEventsByDay[selectedCalendarDay] ?? [])
+            .sorted { $0.date > $1.date }
+    }
+
+    private func moveCalendarMonth(by value: Int) {
+        let calendar = Calendar.current
+        guard let newMonth = calendar.date(
+            byAdding: .month, value: value, to: displayedMonthStart) else { return }
+        calendarMonth = newMonth
+        if calendar.isDate(newMonth, equalTo: Date(), toGranularity: .month) {
+            selectedCalendarDay = calendar.startOfDay(for: Date())
+        } else {
+            selectedCalendarDay = newMonth
+        }
+    }
+
+    private func calendarCellBackground(count: Int) -> Color {
+        switch count {
+        case 0: return Color.secondary.opacity(0.08)
+        case 1: return Color.accentColor.opacity(0.25)
+        case 2: return Color.accentColor.opacity(0.42)
+        case 3...4: return Color.accentColor.opacity(0.62)
+        default: return Color.accentColor.opacity(0.88)
+        }
+    }
+
+    private var watchCalendarSection: some View {
+        let calendar = Calendar.current
+        let eventsByDay = calendarEventsByDay
+        let monthEvents = displayedMonthEvents
+        let activeDays = Set(monthEvents.map { calendar.startOfDay(for: $0.date) }).count
+        let columns = Array(
+            repeating: GridItem(.flexible(), spacing: 6), count: 7)
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("تقويم مشاهدتك", systemImage: "calendar")
+                    .font(.headline)
+                    .foregroundColor(Color.accentColor)
+                Spacer()
+                Button("السابق") { moveCalendarMonth(by: -1) }
+                    .font(.caption.bold())
+                Button("التالي") { moveCalendarMonth(by: 1) }
+                    .font(.caption.bold())
+                    .disabled(isDisplayedCurrentMonth)
+            }
+
+            HStack(alignment: .firstTextBaseline) {
+                Text(Self.monthYearFormatter.string(from: displayedMonthStart))
+                    .font(.title3.bold())
+                Spacer()
+                Text("\(monthEvents.count) حلقة في \(activeDays) يوم")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
+                    Text(symbol)
+                        .font(.caption2.bold())
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+                ForEach(Array(calendarCells.enumerated()), id: \.offset) { _, cell in
+                    if let day = cell {
+                        let count = eventsByDay[day]?.count ?? 0
+                        let isSelected = calendar.isDate(day, inSameDayAs: selectedCalendarDay)
+                        let isToday = calendar.isDateInToday(day)
+                        Button {
+                            selectedCalendarDay = day
+                        } label: {
+                            VStack(spacing: 1) {
+                                Text("\(calendar.component(.day, from: day))")
+                                    .font(.subheadline.weight(count > 0 ? .bold : .regular))
+                                Text(count > 0 ? "\(count)" : " ")
+                                    .font(.caption2.bold())
+                            }
+                            .foregroundColor(count >= 3 ? .white : .primary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 46)
+                            .background(
+                                calendarCellBackground(count: count),
+                                in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(
+                                        isSelected ? Color.primary
+                                            : (isToday ? Color.accentColor : Color.clear),
+                                        lineWidth: isSelected ? 2 : 1.5))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(
+                            "\(Self.dateFormatter.string(from: day)): \(count) حلقة")
+                    } else {
+                        Color.clear.frame(height: 46)
+                    }
+                }
+            }
+
+            HStack(spacing: 5) {
+                Text("أقل")
+                ForEach([0, 1, 2, 4, 6], id: \.self) { count in
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(calendarCellBackground(count: count))
+                        .frame(width: 14, height: 14)
+                }
+                Text("أكثر")
+                Spacer()
+                Text("اضغط أي يوم لعرض حلقاته")
+            }
+            .font(.caption2)
+            .foregroundColor(.secondary)
+
+            Divider()
+
+            Text("\(Self.dateFormatter.string(from: selectedCalendarDay)) — \(selectedDayEvents.count) حلقة")
+                .font(.subheadline.bold())
+
+            if selectedDayEvents.isEmpty {
+                Text("ما شاهدت شي بهذا اليوم.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(selectedDayEvents) { event in
+                        recentRow(event)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(
+            LinearGradient(
+                colors: [Color.accentColor.opacity(0.12), Color.secondary.opacity(0.08)],
+                startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private static let monthYearFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.dateFormat = "MMMM yyyy"
         return formatter
     }()
 
