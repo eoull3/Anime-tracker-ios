@@ -228,39 +228,34 @@ enum NotificationService {
         calendar: Calendar,
         notificationHour: Int
     ) -> (fireDate: Date, request: UNNotificationRequest)? {
+        // Nexep 4.2 strict rule: only a confirmed FUTURE air date.
+        // Never alert for the user's next unwatched episode when it
+        // aired long ago, for finished works, or for episodes
+        // already watched / already released.
         guard !entry.isHiddenFromTracking,
               entry.status == .watching || entry.status == .plan,
-              let airDate = entry.nextEpisodeAirDate else { return nil }
-
-        guard var fireDate = calendar.date(
+              !entry.isFinished,
+              let airDate = entry.nextEpisodeAirDate,
+              airDate > now,
+              let number = entry.nextEpisodeNumber,
+              !entry.watchedSet.contains(number)
+        else { return nil }
+        if let last = entry.lastEpisodeNumber, number <= last { return nil }
+        if entry.totalEpisodes > 0, number > entry.totalEpisodes,
+           entry.lastEpisodeNumber != nil { return nil }
+        guard let fireDate = calendar.date(
             bySettingHour: notificationHour, minute: 0, second: 0, of: airDate
-        ) else { return nil }
-        if fireDate <= now {
-            // Air day already over (or the hour passed): tomorrow at
-            // the same hour, but only if the air date is
-            // today/yesterday, not stale.
-            guard airDate > calendar.date(byAdding: .day, value: -2, to: now) ?? now,
-                  let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
-                  let tomorrowAtHour = calendar.date(
-                      bySettingHour: notificationHour, minute: 0, second: 0, of: tomorrow
-                  ) else { return nil }
-            fireDate = tomorrowAtHour
-        }
+        ), fireDate > now else { return nil }
 
         let content = UNMutableNotificationContent()
         content.title = "حلقة جديدة من \(entry.title)"
-        if let number = entry.nextEpisodeNumber {
-            content.body = "الحلقة \(number) من «\(entry.title)» نزلت غالبًا. يلا شوفها!"
-        } else {
-            content.body = "حلقة جديدة من «\(entry.title)» نزلت غالبًا. يلا شوفها!"
-        }
+        content.body = "الحلقة \(number) من «\(entry.title)» تنزل اليوم. يلا شوفها!"
         content.sound = .default
         content.categoryIdentifier = nextEpisodeCategoryId
         content.userInfo = [
             "entryId": entry.id.uuidString,
             "stremioURL": StremioDeepLink.url(for: entry).absoluteString
         ]
-
         return (fireDate, makeRequest(
             identifier: "anitr.next.\(entry.id.uuidString)",
             content: content,

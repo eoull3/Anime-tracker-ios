@@ -37,8 +37,20 @@ struct EntryDetailView: View {
         var id: String { rawValue }
     }
 
-    init(entry: AnimeEntry) {
+    let isPreview: Bool
+    var onAddPreview: (() -> Void)? = nil
+    @State private var addedPreview = false
+
+    init(entry: AnimeEntry, isPreview: Bool = false, onAddPreview: (() -> Void)? = nil) {
         _entry = State(initialValue: entry)
+        self.isPreview = isPreview
+        self.onAddPreview = onAddPreview
+    }
+
+    private var isInList: Bool {
+        store.entries.contains { $0.id == entry.id }
+            || (entry.tmdbId != nil && store.contains(tmdbId: entry.tmdbId!))
+            || (entry.anilistId != nil && store.entries.contains { $0.anilistId == entry.anilistId })
     }
 
     var body: some View {
@@ -46,11 +58,11 @@ struct EntryDetailView: View {
             headerSection
             tabPickerSection
             if selectedTab == .overview {
-                nextEpisodeSection
+                if !isPreview { nextEpisodeSection }
                 storySection
                 whereToWatchSection
                 workInfoSection
-                commentsShortcutSection
+                if !isPreview { commentsShortcutSection }
             } else {
                 EpisodeCardsSection(entry: entry)
             }
@@ -59,6 +71,7 @@ struct EntryDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
+                if !isPreview {
                 Menu {
                     Button {
                         activeSheet = .manage
@@ -98,6 +111,23 @@ struct EntryDetailView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if isPreview {
+                Button {
+                    if let onAddPreview { onAddPreview() } else { store.addOrUpdate(entry) }
+                    addedPreview = true
+                } label: {
+                    Label(addedPreview || isInList ? "في قائمتك ✓" : "إضافة إلى قائمتي",
+                          systemImage: addedPreview || isInList ? "checkmark.circle.fill" : "plus.circle.fill")
+                        .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 10)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(addedPreview || isInList)
+                .padding(.horizontal).padding(.vertical, 10)
+                .background(.bar)
             }
         }
         .task {
@@ -107,7 +137,11 @@ struct EntryDetailView: View {
                 detail: entry.totalEpisodes > 0
                     ? "\(entry.watchedEpisodes) / \(entry.totalEpisodes) حلقة • \(entry.status.label)"
                     : entry.status.label)
-            await store.enrichEntryDetails(entry)
+            if isPreview {
+                await enrichPreview()
+            } else {
+                await store.enrichEntryDetails(entry)
+            }
             await loadProviders()
             await loadWorkInfo()
         }
@@ -140,11 +174,11 @@ struct EntryDetailView: View {
             }
         }
         .onChange(of: entry) { newValue in
-            guard !didDelete else { return }
+            guard !didDelete, !isPreview else { return }
             store.update(newValue)
         }
         .onDisappear {
-            guard !didDelete else { return }
+            guard !didDelete, !isPreview else { return }
             store.update(entry)
         }
         .confirmationDialog(
@@ -161,6 +195,25 @@ struct EntryDetailView: View {
         } message: {
             Text("سيُحذف تتبّعك وتقييمك وملاحظاتك لهذا الأنمي من هذا الجهاز.")
         }
+    }
+
+    /// Preview enrichment (4.2): fill the throwaway entry from TMDB
+    /// so overview/episodes are complete before adding. Nothing is
+    /// saved to the list here.
+    private func enrichPreview() async {
+        guard store.hasTMDBKey, let tmdbId = entry.tmdbId,
+              let details = try? await TMDBService().details(apiKey: store.tmdbApiKey, id: tmdbId)
+        else { return }
+        var updated = entry
+        if updated.overview.isEmpty { updated.overview = details.overview ?? "" }
+        if let total = details.numberOfEpisodes, total > 0 { updated.totalEpisodes = total }
+        if !details.seasonInfos.isEmpty { updated.seasons = details.seasonInfos }
+        if updated.genres.isEmpty { updated.genres = TMDBService.genreNames(for: details.genres) }
+        if updated.episodeRuntimeMinutes == nil { updated.episodeRuntimeMinutes = details.episodeRunTime?.first }
+        if updated.firstAirYear == nil { updated.firstAirYear = details.firstAirYear }
+        if updated.englishTitle == nil { updated.englishTitle = details.englishName }
+        if updated.specialsEpisodeCount == nil { updated.specialsEpisodeCount = details.specialsEpisodeCount }
+        entry = updated
     }
 
     // MARK: - Tabs (Nexep 4.0)

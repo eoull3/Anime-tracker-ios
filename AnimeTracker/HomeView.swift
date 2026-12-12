@@ -68,6 +68,7 @@ struct HomeView: View {
     @State private var revealedShieldIds: Set<UUID> = []
     @StateObject private var discover = HomeDiscoverModel()
     @State private var selectedDiscoverItem: HomeALItem?
+    @State private var nextEpisodeStills: [UUID: URL] = [:]
 
     // MARK: Derived data
 
@@ -363,6 +364,7 @@ struct HomeView: View {
                 await store.loadRecommendations()
                 await store.loadTrendingAnime()
                 await discover.load()
+                await loadNextEpisodeStills()
             }
             .sheet(item: $correctionEntry) { entry in
                 NavigationStack {
@@ -1055,6 +1057,24 @@ struct HomeView: View {
     }
 
     private func recommendationCard(_ recommendation: Recommendation) -> some View {
+        NavigationLink {
+            EntryDetailView(entry: AnimeEntry(
+                tmdbId: recommendation.tmdbId,
+                title: recommendation.title,
+                originalTitle: recommendation.originalTitle,
+                posterPath: recommendation.posterPath,
+                overview: recommendation.overview,
+                totalEpisodes: recommendation.totalEpisodes,
+                status: .plan,
+                genres: recommendation.genres,
+                anilistId: recommendation.anilistId,
+                malId: recommendation.malId,
+                mediaKind: MediaKind.anime.rawValue,
+                isFilmFormat: recommendation.isFilmFormat ?? false,
+                firstAirYear: recommendation.year,
+                englishTitle: recommendation.englishTitle
+            ), isPreview: true, onAddPreview: { store.addRecommendationToPlan(recommendation) })
+        } label: {
         VStack(alignment: .leading, spacing: 8) {
             AsyncImage(url: recommendation.posterURL) { phase in
                 switch phase {
@@ -1091,33 +1111,13 @@ struct HomeView: View {
                     .foregroundColor(.secondary)
                     .lineLimit(1)
             }
-            Button {
-                store.addRecommendationToPlan(recommendation)
-            } label: {
-                Label("أضف للمخطط", systemImage: "plus.circle.fill")
-                    .font(.footnote.bold())
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(Color.accentColor)
-                    .foregroundColor(.white)
-                    .cornerRadius(10)
-            }
-            .buttonStyle(.plain)
-            Button {
-                store.dismissRecommendation(recommendation)
-            } label: {
-                Text("مو مهتم")
-                    .font(.footnote)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .foregroundColor(.secondary)
-            }
-            .buttonStyle(.plain)
         }
         .frame(width: 150, alignment: .leading)
         .padding(10)
         .background(Color.secondary.opacity(0.10))
         .cornerRadius(16)
+        }
+        .buttonStyle(.plain)
     }
 
     private var recommendationPlaceholder: some View {
@@ -1243,7 +1243,15 @@ struct HomeView: View {
                 NavigationLink {
                     EntryDetailView(entry: entry)
                 } label: {
-                    AnimePosterView(entry: entry, width: 248, height: 150)
+                    AsyncImage(url: nextEpisodeStills[entry.id] ?? entry.posterURL) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFill()
+                        } else {
+                            AnimePosterView(entry: entry, width: 248, height: 150)
+                        }
+                    }
+                    .frame(width: 248, height: 150)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
                 favoriteHeart(entry)
@@ -1403,6 +1411,21 @@ struct HomeView: View {
     }
 
     private func trendingCard(_ show: TMDBShow) -> some View {
+        NavigationLink {
+            EntryDetailView(entry: AnimeEntry(
+                tmdbId: show.id,
+                title: show.displayTitle,
+                originalTitle: show.originalName ?? "",
+                posterPath: show.posterPath,
+                overview: show.overview ?? "",
+                totalEpisodes: 0,
+                status: .plan,
+                genres: TMDBService.genreNames(for: show.genreIds),
+                mediaKind: MediaKind.anime.rawValue,
+                isFilmFormat: false,
+                firstAirYear: show.year.flatMap { Int($0) }
+            ), isPreview: true, onAddPreview: { Task { await store.addTrendingToPlan(show) } })
+        } label: {
         VStack(alignment: .leading, spacing: 8) {
             AsyncImage(url: show.posterURL) { phase in
                 switch phase {
@@ -1433,20 +1456,23 @@ struct HomeView: View {
                     .font(.caption)
                     .foregroundColor(.yellow)
             }
-            Button {
-                Task { await store.addTrendingToPlan(show) }
-            } label: {
-                Label("أضف للمخطط", systemImage: "plus.circle.fill")
-                    .font(.footnote.bold())
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .background(Color.accentColor)
-                    .foregroundColor(.white)
-                    .cornerRadius(10)
-            }
-            .buttonStyle(.plain)
         }
         .frame(width: 128, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Next-episode stills for «أكمل المشاهدة» (4.2): TMDB/Cinemeta
+    /// episode still, poster fallback in the card when missing.
+    private func loadNextEpisodeStills() async {
+        for entry in continueEntries.prefix(10) {
+            guard let next = entry.nextEpisodeToWatch,
+                  nextEpisodeStills[entry.id] == nil else { continue }
+            let catalog = await EpisodeCatalogService().load(for: entry, tmdbApiKey: store.tmdbApiKey)
+            if let still = catalog.episodes.first(where: { $0.absolute == next })?.stillURL {
+                nextEpisodeStills[entry.id] = still
+            }
+        }
     }
 
     // MARK: - Discover rows (AniList, no key needed)
@@ -1715,117 +1741,30 @@ final class HomeDiscoverModel: ObservableObject {
 }
 
 
-/// In-app preview for AniList discover rows (Nexep 4.2): tapping
-/// «جديد»/popular/top cards stays inside Nexep instead of opening
-/// the AniList website. If already in the list, shows its detail.
+/// In-app full work page for AniList discover rows (4.2).
 private struct HomeDiscoverPreviewView: View {
     @EnvironmentObject private var store: Store
-    @Environment(\.dismiss) private var dismiss
     let item: HomeALItem
-    @State private var added = false
-
-    private var existingEntry: AnimeEntry? {
-        store.entries.first { entry in
-            entry.anilistId == item.id
-                || (entry.externalSeasonMappings ?? []).contains { $0.anilistId == item.id }
-        }
-    }
-
     var body: some View {
-        Group {
-            if let existingEntry, !added {
-                EntryDetailView(entry: existingEntry)
-            } else {
-                preview
-            }
+        if let existing = store.entries.first(where: { $0.anilistId == item.id }) {
+            EntryDetailView(entry: existing).environmentObject(store)
+        } else {
+            EntryDetailView(entry: AnimeEntry(
+                title: item.displayTitle,
+                originalTitle: item.title.romaji ?? "",
+                posterPath: item.coverImage?.large,
+                overview: item.cleanDescription,
+                totalEpisodes: item.episodes ?? 0,
+                status: .plan,
+                genres: item.genres ?? [],
+                anilistId: item.id,
+                episodeRuntimeMinutes: item.duration,
+                mediaKind: MediaKind.anime.rawValue,
+                isFilmFormat: item.format == "MOVIE",
+                firstAirYear: item.seasonYear,
+                englishTitle: item.title.english
+            ), isPreview: true)
+            .environmentObject(store)
         }
-    }
-
-    private var preview: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if let banner = item.bannerURL ?? item.coverURL {
-                    AsyncImage(url: banner) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFill()
-                        } else {
-                            Color.accentColor.opacity(0.15)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 220)
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                }
-                Text(item.displayTitle)
-                    .font(.title2.bold())
-                HStack(spacing: 12) {
-                    if let score = item.averageScore, score > 0 {
-                        Label(String(format: "%.1f", Double(score) / 10.0), systemImage: "star.fill")
-                            .foregroundColor(.yellow)
-                    }
-                    if let year = item.seasonYear {
-                        Label("\(year)", systemImage: "calendar")
-                    }
-                    if let episodes = item.episodes, episodes > 0 {
-                        Label("\(episodes) حلقة", systemImage: "play.rectangle")
-                    }
-                    if let duration = item.duration, duration > 0 {
-                        Label("\(duration) د", systemImage: "clock")
-                    }
-                }
-                .font(.subheadline)
-                .foregroundColor(.secondary)
-                if let genres = item.genres, !genres.isEmpty {
-                    Text(genres.joined(separator: " • "))
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                }
-                if !item.cleanDescription.isEmpty {
-                    Text("القصة").font(.headline)
-                    Text(item.cleanDescription)
-                        .font(.body)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Button {
-                    addToPlan()
-                } label: {
-                    Label(added ? "في قائمتك ✓" : "إضافة إلى قائمتي", systemImage: added ? "checkmark.circle.fill" : "plus.circle.fill")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(added)
-            }
-            .padding()
-        }
-        .navigationTitle("معاينة")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("إغلاق") { dismiss() }
-            }
-        }
-    }
-
-    private func addToPlan() {
-        let entry = AnimeEntry(
-            title: item.displayTitle,
-            originalTitle: item.title.romaji ?? "",
-            posterPath: item.coverImage?.large,
-            overview: item.cleanDescription,
-            totalEpisodes: item.episodes ?? 0,
-            status: .plan,
-            genres: item.genres ?? [],
-            anilistId: item.id,
-            episodeRuntimeMinutes: item.duration,
-            mediaKind: MediaKind.anime.rawValue,
-            isFilmFormat: item.format == "MOVIE",
-            firstAirYear: item.seasonYear,
-            englishTitle: item.title.english
-        )
-        store.addOrUpdate(entry)
-        added = true
     }
 }

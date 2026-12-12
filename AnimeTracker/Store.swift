@@ -1779,11 +1779,12 @@ final class Store: ObservableObject {
         let detailSeasons = details.seasonInfos
         let seasonsForAbsolute = detailSeasons.isEmpty ? (entry.seasons ?? []) : detailSeasons
         var upcoming: [UpcomingEpisode] = []
-        if let next = details.nextEpisodeToAir {
+        if let next = details.nextEpisodeToAir,
+           let airDate = next.airDateValue, airDate > Date() {
             entry.nextEpisodeNumber = Self.absoluteNumber(for: next, seasons: seasonsForAbsolute)
-            entry.nextEpisodeAirDate = next.airDateValue
-            if let number = entry.nextEpisodeNumber, let date = next.airDateValue {
-                upcoming.append(UpcomingEpisode(episode: number, airDate: date))
+            entry.nextEpisodeAirDate = airDate
+            if let number = entry.nextEpisodeNumber {
+                upcoming.append(UpcomingEpisode(episode: number, airDate: airDate))
             }
         } else {
             entry.nextEpisodeNumber = nil
@@ -1973,10 +1974,14 @@ final class Store: ObservableObject {
         }
         let upcoming = cinemetaUpcomingEpisodes(meta, seasons: seasons)
         entry.upcomingEpisodes = upcoming.isEmpty ? nil : upcoming
-        if let next = entry.nextEpisodeToWatch {
-            entry.nextEpisodeNumber = next
-            entry.nextEpisodeAirDate = dateByAbsolute[next]
-        } else if let firstFuture = upcoming.first(where: { $0.airDate > now }) {
+        if let firstFuture = upcoming.first(where: { $0.airDate > now }),
+           !entry.watchedSet.contains(firstFuture.episode) {
+            // Only a genuinely future episode is "next to air";
+            // the user's next unwatched old episode must never
+            // become a new-episode notification (4.2).
+            entry.nextEpisodeNumber = firstFuture.episode
+            entry.nextEpisodeAirDate = firstFuture.airDate
+        } else if false, let firstFuture = upcoming.first(where: { $0.airDate > now }) {
             entry.nextEpisodeNumber = firstFuture.episode
             entry.nextEpisodeAirDate = firstFuture.airDate
         } else {
