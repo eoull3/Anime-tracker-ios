@@ -251,6 +251,7 @@ struct StatsView: View {
         ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     MonthlySummaryHomeCard()
+                    tasteFingerprintSection
                     if store.watchEvents.isEmpty {
                         emptyState
                     } else {
@@ -668,6 +669,348 @@ struct StatsView: View {
         formatter.dateFormat = "MMMM yyyy"
         return formatter
     }()
+
+    // MARK: - Taste fingerprint (Nexep 4.4)
+    //
+    // «بصمة ذوقك»: an all-time profile built only from the user's
+    // own list — genre affinity weighted by episodes watched,
+    // rating and favourites; rating generosity; completion vs
+    // dropping; and the time of day they actually watch (real
+    // activity events only, historical imports excluded). The
+    // personality title is derived from that evidence and the
+    // card shows the numbers behind it, so it never claims more
+    // than the data supports.
+
+    private struct TasteBar: Identifiable {
+        let label: String
+        let fraction: Double
+        let detail: String
+        var id: String { label }
+    }
+
+    private var tasteEntries: [AnimeEntry] {
+        store.visibleEntries.filter {
+            $0.watchedEpisodes > 0 || $0.rating > 0 || $0.favorite
+        }
+    }
+
+    /// Weighted genre affinity, strongest first (top 5) with each
+    /// genre's share of the total weight.
+    private var tasteGenres: [TasteBar] {
+        var weights: [String: Double] = [:]
+        for entry in tasteEntries {
+            var weight = 1.0 + Double(min(entry.watchedEpisodes, 24)) / 12.0
+            if entry.rating >= 8 { weight += 2 }
+            else if entry.rating >= 6 { weight += 1 }
+            if entry.favorite { weight += 2 }
+            for genre in Set(entry.genres) where !genre.isEmpty {
+                weights[genre, default: 0] += weight
+            }
+        }
+        let total = weights.values.reduce(0, +)
+        guard total > 0 else { return [] }
+        return weights
+            .sorted {
+                if $0.value != $1.value { return $0.value > $1.value }
+                return $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending
+            }
+            .prefix(5)
+            .map { TasteBar(
+                label: $0.key,
+                fraction: $0.value / total,
+                detail: "\(Int(($0.value / total * 100).rounded()))٪") }
+    }
+
+    private var tasteRatedEntries: [AnimeEntry] {
+        store.visibleEntries.filter { $0.rating > 0 }
+    }
+
+    private var tasteAverageRating: Double? {
+        guard !tasteRatedEntries.isEmpty else { return nil }
+        return tasteRatedEntries.reduce(0) { $0 + $1.rating }
+            / Double(tasteRatedEntries.count)
+    }
+
+    private var tasteRatingBars: [TasteBar] {
+        let rated = tasteRatedEntries
+        guard !rated.isEmpty else { return [] }
+        let buckets: [(String, (Double) -> Bool)] = [
+            ("تحفة (٩–١٠)", { $0 >= 9 }),
+            ("عجبني (٧–٨.٩)", { $0 >= 7 && $0 < 9 }),
+            ("عادي (٥–٦.٩)", { $0 >= 5 && $0 < 7 }),
+            ("ما عجبني (أقل من ٥)", { $0 < 5 })
+        ]
+        return buckets.map { label, matches in
+            let count = rated.filter { matches($0.rating) }.count
+            return TasteBar(
+                label: label,
+                fraction: Double(count) / Double(rated.count),
+                detail: "\(count)")
+        }
+    }
+
+    /// Share of real watch events per part of the day.
+    private var tasteDayPartBars: [TasteBar] {
+        let events = activityEvents
+        guard events.count >= 5 else { return [] }
+        let calendar = Calendar.current
+        func part(forHour hour: Int) -> Int {
+            switch hour {
+            case 4..<8: return 0
+            case 8..<12: return 1
+            case 12..<17: return 2
+            case 17..<22: return 3
+            default: return 4
+            }
+        }
+        var counts = [0, 0, 0, 0, 0]
+        for event in events {
+            counts[part(forHour: calendar.component(.hour, from: event.date))] += 1
+        }
+        let labels = ["الفجر", "الصباح", "العصر", "المساء", "الليل"]
+        return zip(labels, counts).map { label, count in
+            TasteBar(
+                label: label,
+                fraction: Double(count) / Double(events.count),
+                detail: "\(Int((Double(count) / Double(events.count) * 100).rounded()))٪")
+        }
+    }
+
+    private var tasteCompletion: (completed: Int, dropped: Int, watching: Int) {
+        let visible = store.visibleEntries
+        return (
+            visible.filter { $0.status == .completed || $0.isFinished }.count,
+            visible.filter { $0.status == .dropped }.count,
+            visible.filter { $0.status == .watching }.count)
+    }
+
+    private func tasteGenreTitle(_ genre: String) -> String {
+        let key = genre.lowercased()
+        if key.contains("action") || genre.contains("أكشن") || genre.contains("حركة") {
+            return "عاشق الحماس"
+        }
+        if key.contains("comedy") || genre.contains("كوميد") {
+            return "صيّاد الضحك"
+        }
+        if key.contains("drama") || genre.contains("دراما") {
+            return "قلب درامي"
+        }
+        if key.contains("romance") || genre.contains("رومانس") {
+            return "رومانسي الهوى"
+        }
+        if key.contains("horror") || key.contains("thriller")
+            || genre.contains("رعب") || genre.contains("إثارة") {
+            return "عاشق التوتر"
+        }
+        if key.contains("sci-fi") || key.contains("fantasy")
+            || genre.contains("خيال") {
+            return "رحّالة العوالم"
+        }
+        if key.contains("slice") || genre.contains("شريحة") {
+            return "محب الهدوء"
+        }
+        if key.contains("sports") || genre.contains("رياض") {
+            return "روح رياضية"
+        }
+        if key.contains("mystery") || key.contains("psychological")
+            || genre.contains("غموض") || genre.contains("نفسي") {
+            return "محلّل الغموض"
+        }
+        return "ذوقه \(genre)"
+    }
+
+    /// Personality title + the evidence sentence behind it.
+    private var tastePersonality: (title: String, evidence: String) {
+        let genres = tasteGenres
+        let base = genres.first.map { tasteGenreTitle($0.label) } ?? "ذوقك يتشكّل"
+        var traits: [String] = []
+
+        let dayParts = tasteDayPartBars
+        if let night = dayParts.last, night.fraction >= 0.4 {
+            traits.append("ساهر ليل (\(night.detail) من مشاهدتك بالليل)")
+        }
+        let activeDays = watchedDays.count
+        if activeDays >= 3 {
+            let perDay = Double(activityEvents.count) / Double(activeDays)
+            if perDay >= 5 {
+                traits.append("ماراثوني (\(String(format: "%.1f", perDay)) حلقة باليوم النشط)")
+            }
+        }
+        let completion = tasteCompletion
+        let decided = completion.completed + completion.dropped
+        if decided >= 3 {
+            let rate = Double(completion.completed) / Double(decided)
+            if rate >= 0.75 {
+                traits.append("يُنهي ما يبدأه (\(Int((rate * 100).rounded()))٪ إكمال)")
+            } else if rate <= 0.4 {
+                traits.append("صعب الإرضاء (يترك أكثر مما يُكمل)")
+            }
+        }
+        if let average = tasteAverageRating, tasteRatedEntries.count >= 3 {
+            if average >= 8 {
+                traits.append("كريم بالتقييم (متوسطك \(String(format: "%.1f", average)))")
+            } else if average <= 5.5 {
+                traits.append("ناقد صارم (متوسطك \(String(format: "%.1f", average)))")
+            }
+        }
+        let distinctGenres = Set(tasteEntries.flatMap(\.genres)).count
+        if distinctGenres >= 8 {
+            traits.append("مستكشف (\(distinctGenres) أنواع مختلفة)")
+        }
+
+        if genres.isEmpty && traits.isEmpty {
+            return (base,
+                    "قيّم أعمالك وعلّم مفضلاتك وشاهد حلقات، وبنرسم بصمة ذوقك من بياناتك الحقيقية.")
+        }
+        var evidence = ""
+        if let top = genres.first {
+            evidence = "أقوى نوع عندك \(top.label) (\(top.detail) من بصمتك)"
+        }
+        if !traits.isEmpty {
+            evidence += (evidence.isEmpty ? "" : "، و") + traits.joined(separator: "، و")
+        }
+        evidence += "."
+        return (base, evidence)
+    }
+
+    private var tasteShareText: String {
+        let personality = tastePersonality
+        var lines = ["بصمة ذوقي في Nexep: \(personality.title)", personality.evidence]
+        if !tasteGenres.isEmpty {
+            lines.append("أقوى أنواعي: "
+                + tasteGenres.map { "\($0.label) \($0.detail)" }.joined(separator: "، "))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func tasteBarRow(_ bar: TasteBar) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(bar.label)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(bar.detail)
+                    .font(.caption.bold())
+                    .foregroundColor(Color.accentColor)
+            }
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.secondary.opacity(0.16))
+                    Capsule().fill(Color.accentColor)
+                        .frame(width: max(6, geometry.size.width * CGFloat(bar.fraction)))
+                }
+            }
+            .frame(height: 8)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(bar.label): \(bar.detail)")
+    }
+
+    private var tasteFingerprintSection: some View {
+        let personality = tastePersonality
+        let completion = tasteCompletion
+        let decidedTotal = completion.completed + completion.dropped + completion.watching
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Label("بصمة ذوقك", systemImage: "fingerprint")
+                    .font(.headline)
+                    .foregroundColor(Color.accentColor)
+                Spacer()
+                ShareLink(item: tasteShareText) {
+                    Label("شاركها", systemImage: "square.and.arrow.up")
+                        .font(.caption.bold())
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(personality.title)
+                    .font(.title2.bold())
+                Text(personality.evidence)
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !tasteGenres.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("أنواعك الأقوى")
+                        .font(.subheadline.bold())
+                    ForEach(tasteGenres) { tasteBarRow($0) }
+                }
+            }
+
+            if !tasteDayPartBars.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("متى تشاهد؟")
+                        .font(.subheadline.bold())
+                    ForEach(tasteDayPartBars) { tasteBarRow($0) }
+                }
+            }
+
+            if !tasteRatingBars.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("تقييماتك")
+                            .font(.subheadline.bold())
+                        Spacer()
+                        if let average = tasteAverageRating {
+                            Text("متوسطك \(String(format: "%.1f", average)) من \(tasteRatedEntries.count) عمل")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    ForEach(tasteRatingBars) { tasteBarRow($0) }
+                }
+            }
+
+            if decidedTotal > 0 {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("تُكمل ولا تترك؟")
+                        .font(.subheadline.bold())
+                    GeometryReader { geometry in
+                        HStack(spacing: 2) {
+                            if completion.completed > 0 {
+                                Capsule().fill(Color.green)
+                                    .frame(width: geometry.size.width
+                                        * CGFloat(completion.completed) / CGFloat(decidedTotal))
+                            }
+                            if completion.watching > 0 {
+                                Capsule().fill(Color.accentColor)
+                                    .frame(width: geometry.size.width
+                                        * CGFloat(completion.watching) / CGFloat(decidedTotal))
+                            }
+                            if completion.dropped > 0 {
+                                Capsule().fill(Color.red.opacity(0.75))
+                                    .frame(width: geometry.size.width
+                                        * CGFloat(completion.dropped) / CGFloat(decidedTotal))
+                            }
+                        }
+                    }
+                    .frame(height: 10)
+                    HStack(spacing: 14) {
+                        Label("أكملت \(completion.completed)", systemImage: "checkmark.circle.fill")
+                            .foregroundColor(.green)
+                        Label("تتابع \(completion.watching)", systemImage: "play.circle.fill")
+                            .foregroundColor(Color.accentColor)
+                        Label("تركت \(completion.dropped)", systemImage: "xmark.circle.fill")
+                            .foregroundColor(.red)
+                    }
+                    .font(.caption.bold())
+                }
+            }
+
+            Text("البصمة من قائمتك وتقييماتك ومفضلاتك وسجل مشاهدتك الحقيقي فقط، وتتحدث كل ما شاهدت أو قيّمت.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(
+            LinearGradient(
+                colors: [Color.accentColor.opacity(0.16), Color.secondary.opacity(0.08)],
+                startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 20))
+    }
 
     // MARK: - Streaks
 
