@@ -17,6 +17,37 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>لإضافة مواعيد حلقات أنمياتك إلى تقويمك عند ضغطك زر الإضافة.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>لإضافة مواعيد حلقات أنمياتك إلى تقويمك عند ضغطك زر الإضافة.</string>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemIconType</key>
+			<string>UIApplicationShortcutIconTypePlay</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>أكمل المشاهدة</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.ghazoul.animetracker.continue</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconType</key>
+			<string>UIApplicationShortcutIconTypeSearch</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>بحث</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.ghazoul.animetracker.search</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconType</key>
+			<string>UIApplicationShortcutIconTypeDate</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>الجدول</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.ghazoul.animetracker.schedule</string>
+		</dict>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>

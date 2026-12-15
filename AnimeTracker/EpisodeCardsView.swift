@@ -26,6 +26,8 @@ struct EpisodeCardsSection: View {
     @State private var revealedIds: Set<String> = []
     @State private var pendingSeasonAction: SeasonAction?
     @State private var detailEpisode: EpisodeInfo?
+    @State private var episodeFlags: EpisodeFlags?
+    @State private var hideFiller = false
 
     private struct SeasonAction: Identifiable {
         let season: Int
@@ -53,6 +55,8 @@ struct EpisodeCardsSection: View {
             } else if let catalog {
                 progressHeader
                 recapView(catalog)
+                SeasonCurveView(entry: liveEntry, catalog: catalog)
+                fillerToggleRow
                 ForEach(catalog.seasons, id: \.self) { season in
                     seasonCard(season, catalog: catalog)
                 }
@@ -114,6 +118,7 @@ struct EpisodeCardsSection: View {
         catalog = loaded
         loading = false
         initExpandedSeasons(loaded)
+        episodeFlags = await FillerService.load(malId: liveEntry.malId)
     }
 
     private func initExpandedSeasons(_ catalog: EpisodeCatalog) {
@@ -264,6 +269,30 @@ struct EpisodeCardsSection: View {
         }
     }
 
+    // MARK: - Filler guide (4.6, Jikan)
+
+    @ViewBuilder
+    private var fillerToggleRow: some View {
+        if let flags = episodeFlags,
+           !flags.filler.isEmpty || !flags.recap.isEmpty {
+            Toggle(isOn: $hideFiller) {
+                Label(
+                    "تخطى الفلر والملخصات (\(flags.filler.count + flags.recap.count))",
+                    systemImage: "forward.fill")
+                    .font(.subheadline.weight(.semibold))
+            }
+            .tint(NexepTheme.violet)
+        }
+    }
+
+    private func flagBadge(_ episode: EpisodeInfo) -> String? {
+        guard let absolute = episode.absolute, let flags = episodeFlags
+        else { return nil }
+        if flags.filler.contains(absolute) { return "فلر" }
+        if flags.recap.contains(absolute) { return "ملخص" }
+        return nil
+    }
+
     // MARK: - Season card
 
     private func seasonTitle(_ season: Int) -> String {
@@ -278,7 +307,15 @@ struct EpisodeCardsSection: View {
     }
 
     private func seasonCard(_ season: Int, catalog: EpisodeCatalog) -> some View {
-        let episodes = catalog.episodes(inSeason: season)
+        let allEpisodes = catalog.episodes(inSeason: season)
+        let episodes = hideFiller
+            ? allEpisodes.filter { episode in
+                guard let absolute = episode.absolute,
+                      let flags = episodeFlags else { return true }
+                return !flags.filler.contains(absolute)
+                    && !flags.recap.contains(absolute)
+            }
+            : allEpisodes
         let absoluteNumbers = episodes.compactMap(\.absolute)
         let watchedCount = absoluteNumbers.filter {
             liveEntry.watchedSet.contains($0)
@@ -488,9 +525,25 @@ struct EpisodeCardsSection: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .multilineTextAlignment(.leading)
-                        Text(metaLine(episode))
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                        HStack(spacing: 6) {
+                            Text(metaLine(episode))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            if let badge = flagBadge(episode) {
+                                Text(badge)
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.orange.opacity(0.22), in: Capsule())
+                                    .foregroundColor(.orange)
+                            }
+                            if let absolute = episode.absolute,
+                               let mine = liveEntry.episodeRatings?[String(absolute)] {
+                                Text("★ \(String(format: "%.0f", mine))")
+                                    .font(.caption2.bold())
+                                    .foregroundColor(.yellow)
+                            }
+                        }
                         if watched, let absolute = episode.absolute {
                             if let date = watchedDate(for: absolute) {
                                 Text("تمت المشاهدة • \(Self.dateFormatter.string(from: date))")
@@ -614,6 +667,9 @@ struct EpisodeDetailSheet: View {
                         ratingsRow
                         overviewBlock
                         markButton
+                        if let absolute = episode.absolute {
+                            EpisodeRatingControl(entry: liveEntry, absolute: absolute)
+                        }
                         StremioEpisodePlayButton(
                             entry: liveEntry,
                             season: episode.season,

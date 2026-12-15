@@ -47,6 +47,16 @@ struct EntryDetailView: View {
         self.onAddPreview = onAddPreview
     }
 
+    /// Poster colour from AniList (4.6), falling back to the
+    /// user's chosen accent.
+    private var posterColor: Color {
+        if let hex = workInfo?.coverColorHex,
+           let color = Color(hex: hex) {
+            return color
+        }
+        return Color(hex: store.accentColorHex) ?? NexepTheme.coral
+    }
+
     private var isInList: Bool {
         store.entries.contains { $0.id == entry.id }
             || (entry.tmdbId != nil && store.contains(tmdbId: entry.tmdbId!))
@@ -62,12 +72,24 @@ struct EntryDetailView: View {
                 storySection
                 whereToWatchSection
                 workInfoSection
+                ClaudeOverviewSection(
+                    entry: entry, workInfo: workInfo,
+                    onShowEpisodes: { selectedTab = .episodes })
                 if !isPreview { commentsShortcutSection }
             } else {
                 EpisodeCardsSection(entry: entry)
             }
         }
         .nexepBackground()
+        .background(alignment: .top) {
+            // Poster-colour wash melting into the background.
+            LinearGradient(
+                colors: [posterColor.opacity(0.38), .clear],
+                startPoint: .top, endPoint: .bottom)
+                .frame(height: 340)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+        }
         .navigationTitle(entry.preferredTitle(language: store.titleLanguage))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -329,7 +351,7 @@ struct EntryDetailView: View {
                     }
                     if entry.totalEpisodes > 0 {
                         ProgressView(value: entry.progressFraction)
-                            .tint(Color.accentColor)
+                            .tint(NexepTheme.teal)
                         Text("شاهدت \(entry.watchedEpisodes) من \(entry.totalEpisodes) حلقة")
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -821,7 +843,7 @@ struct EntryDetailView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color.accentColor)
+                    .tint(posterColor)
                 }
             }
         }

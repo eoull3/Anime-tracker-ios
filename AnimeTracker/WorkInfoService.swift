@@ -48,6 +48,9 @@ struct WorkInfo: Codable, Equatable {
     var staff: [StaffMember] = []
     /// Human-readable source note, e.g. "AniList + TMDB".
     var sourceNote: String?
+    /// AniList coverImage.color (4.6): tints the work page and
+    /// its continue button with the poster's own colour.
+    var coverColorHex: String? = nil
     /// True when a source identity conflicted with the entry's
     /// known facts and was rejected (Nexep 3.0): the UI shows
     /// «غير مؤكد» instead of another work's facts.
@@ -171,7 +174,7 @@ struct WorkInfoService {
     }
 
     private static func cacheKey(for entry: AnimeEntry) -> String {
-        var parts: [String] = ["workinfo3"]
+        var parts: [String] = ["workinfo4"]
         if let anilistId = entry.anilistId { parts.append("al\(anilistId)") }
         if let malId = entry.malId { parts.append("mal\(malId)") }
         if let tmdbId = entry.tmdbId { parts.append("tmdb\(tmdbId)") }
@@ -196,7 +199,9 @@ struct WorkInfoService {
             var studios: StudioConnection?
             var characters: CharacterConnection?
             var staff: StaffConnection?
+            var coverImage: CoverBox?
         }
+        struct CoverBox: Decodable { var color: String? }
         struct TitleBox: Decodable {
             var english: String?
             var romaji: String?
@@ -261,6 +266,7 @@ struct WorkInfoService {
         let fields = """
         id format popularity title { english romaji native }
         status episodes
+        coverImage { color }
         startDate { year month day }
         studios { edges { isMain node { name } } }
         characters(sort: ROLE, perPage: 25) {
@@ -471,6 +477,9 @@ struct WorkInfoService {
     }
 
     private func mergeAniList(_ media: AniListResponse.Media, into info: inout WorkInfo) {
+        if let color = media.coverImage?.color, !color.isEmpty {
+            info.coverColorHex = color
+        }
         if let start = media.startDate, let year = start.year {
             var text = String(year)
             if let month = start.month {

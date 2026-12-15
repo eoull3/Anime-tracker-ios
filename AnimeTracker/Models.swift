@@ -234,6 +234,10 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
     /// englishTitle/originalTitle/arabicTitle keep the variants
     /// so the title-language setting can switch without refetch.
     var arabicTitle: String?
+    /// User's own per-episode ratings (Nexep 4.6), keyed by
+    /// absolute episode number as string, 0...10. Optional for
+    /// backward-compatible JSON; sync never touches it.
+    var episodeRatings: [String: Double]?
 
     init(
         id: UUID = UUID(),
@@ -277,7 +281,8 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         manuallyRemovedEpisodeNumbers: [Int]? = nil,
         upcomingEpisodes: [UpcomingEpisode]? = nil,
         specialsEpisodeCount: Int? = nil,
-        arabicTitle: String? = nil
+        arabicTitle: String? = nil,
+        episodeRatings: [String: Double]? = nil
     ) {
         self.id = id
         self.tmdbId = tmdbId
@@ -330,6 +335,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         self.upcomingEpisodes = upcomingEpisodes
         self.specialsEpisodeCount = specialsEpisodeCount
         self.arabicTitle = arabicTitle
+        self.episodeRatings = episodeRatings
         normalizeProgress()
     }
 
@@ -346,7 +352,7 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         case firstAirYear, englishTitle, matchManuallyCorrected
         case lastAniListUploadFingerprint, lastMALUploadFingerprint
         case hiddenFromTracking, manuallyRemovedEpisodeNumbers, upcomingEpisodes
-        case specialsEpisodeCount, arabicTitle
+        case specialsEpisodeCount, arabicTitle, episodeRatings
     }
 
     /// Tolerant decoding: every field falls back to a safe default
@@ -421,6 +427,8 @@ struct AnimeEntry: Codable, Identifiable, Equatable {
         upcomingEpisodes = try container.decodeIfPresent([UpcomingEpisode].self, forKey: .upcomingEpisodes)
         specialsEpisodeCount = try container.decodeIfPresent(Int.self, forKey: .specialsEpisodeCount)
         arabicTitle = try container.decodeIfPresent(String.self, forKey: .arabicTitle)
+        episodeRatings = try container.decodeIfPresent(
+            [String: Double].self, forKey: .episodeRatings)
         normalizeProgress()
     }
 

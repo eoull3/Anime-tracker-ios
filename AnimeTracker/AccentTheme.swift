@@ -68,11 +68,25 @@ extension Color {
 enum NexepTheme {
     static let violet = Color(hex: "8B5CF6") ?? .purple
     static let deepViolet = Color(hex: "7C3AED") ?? .purple
+    // 4.6 palette (Claude design note): background and cards
+    // were the same darkness, so nothing stood out. Cards now
+    // sit clearly above the background, with only two vivid
+    // accents: coral for actions, teal for progress/completed.
+    static let background = Color(hex: "14122B") ?? .black
+    static let card = Color(hex: "221F45") ?? .gray
+    static let textPrimary = Color(hex: "F5F3FF") ?? .white
+    static let textSecondary = Color(hex: "B4AFD6") ?? .gray
+    static let coral = Color(hex: "FF5C7A") ?? .pink
+    static let teal = Color(hex: "3DDCC8") ?? .teal
+    // Spacing scale 8/16/24.
+    static let spaceS: CGFloat = 8
+    static let spaceM: CGFloat = 16
+    static let spaceL: CGFloat = 24
 
     static func backgroundGradient(dark: Bool) -> LinearGradient {
         if dark {
             return LinearGradient(
-                colors: [Color(hex: "160B2E")!, Color(hex: "0D0718")!, Color(hex: "120826")!],
+                colors: [Color(hex: "14122B")!, Color(hex: "100E24")!, Color(hex: "181435")!],
                 startPoint: .top, endPoint: .bottom)
         }
         return LinearGradient(
@@ -81,11 +95,11 @@ enum NexepTheme {
     }
 
     static func cardFill(dark: Bool) -> Color {
-        dark ? Color(hex: "241243")!.opacity(0.85) : Color.white.opacity(0.85)
+        dark ? Color(hex: "221F45")!.opacity(0.95) : Color.white.opacity(0.85)
     }
 
     static func cardStroke(dark: Bool) -> Color {
-        violet.opacity(dark ? 0.35 : 0.25)
+        dark ? Color.white.opacity(0.08) : violet.opacity(0.25)
     }
 }
 
@@ -146,11 +160,11 @@ struct NexepSectionHeader: View {
                 .foregroundColor(.white)
                 .frame(width: 32, height: 32)
                 .background(
-                    LinearGradient(colors: [NexepTheme.violet, NexepTheme.deepViolet],
+                    LinearGradient(colors: [NexepTheme.coral, NexepTheme.violet],
                                    startPoint: .topLeading, endPoint: .bottomTrailing),
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             Text(title)
-                .font(.title3.bold())
+                .font(.title3.weight(.heavy))
             Spacer()
         }
     }

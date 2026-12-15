@@ -1121,8 +1121,6 @@ struct HomeView: View {
             }
         }
         .frame(width: 150, alignment: .leading)
-        .padding(10)
-        .nexepCard(cornerRadius: 20)
         }
         .buttonStyle(.plain)
     }
@@ -1241,12 +1239,15 @@ struct HomeView: View {
         }
     }
 
+    /// Full-bleed continue card (4.6): wide episode still that
+    /// melts into the background with a gradient, title and
+    /// teal progress overlaid, coral next-episode capsule.
     private func continueCard(_ entry: AnimeEntry) -> some View {
         let next = entry.nextEpisodeToWatch ?? 0
         let remaining = entry.totalEpisodes > 0
             ? max(0, entry.totalEpisodes - entry.watchedEpisodes) : nil
-        return VStack(alignment: .leading, spacing: 10) {
-            ZStack(alignment: .topLeading) {
+        return VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .bottomLeading) {
                 NavigationLink {
                     EntryDetailView(entry: entry)
                 } label: {
@@ -1254,61 +1255,72 @@ struct HomeView: View {
                         if let image = phase.image {
                             image.resizable().scaledToFill()
                         } else {
-                            AnimePosterView(entry: entry, width: 248, height: 150)
+                            AnimePosterView(entry: entry, width: 330, height: 210)
                         }
                     }
-                    .frame(width: 248, height: 150)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .frame(width: 330, height: 210)
+                    .clipped()
                 }
                 .buttonStyle(.plain)
-                favoriteHeart(entry)
-                    .padding(8)
+                LinearGradient(
+                    colors: [.clear, NexepTheme.background.opacity(0.55),
+                             NexepTheme.background],
+                    startPoint: .center, endPoint: .bottom)
+                    .frame(width: 330, height: 210)
+                    .allowsHitTesting(false)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("الحلقة الجاية \(next)")
+                        .font(.caption.bold())
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(NexepTheme.coral, in: Capsule())
+                    Text(entry.preferredTitle(language: store.titleLanguage))
+                        .font(.title3.weight(.heavy))
+                        .foregroundColor(NexepTheme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    HStack(spacing: 8) {
+                        Text(entry.totalEpisodes > 0
+                             ? "\(entry.watchedEpisodes) / \(entry.totalEpisodes) حلقة"
+                             : "\(entry.watchedEpisodes) حلقة")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(NexepTheme.teal)
+                        if let remaining, remaining > 0 {
+                            Text("باقي \(remaining)")
+                                .font(.caption)
+                                .foregroundColor(NexepTheme.textSecondary)
+                        }
+                        Spacer()
+                        if entry.totalEpisodes > 0 {
+                            Text("\(Int((entry.progressFraction * 100).rounded()))%")
+                                .font(.caption.bold())
+                                .foregroundColor(NexepTheme.textSecondary)
+                        }
+                    }
+                    if entry.totalEpisodes > 0 {
+                        ProgressView(value: entry.progressFraction)
+                            .tint(NexepTheme.teal)
+                    }
+                }
+                .padding(16)
+                .frame(width: 330, alignment: .leading)
                 VStack {
-                    Spacer()
                     HStack {
-                        Text("الحلقة الجاية \(next)")
-                            .font(.caption.bold())
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color.accentColor, in: Capsule())
+                        favoriteHeart(entry)
                         Spacer()
                     }
-                    .padding(10)
+                    Spacer()
                 }
-                .frame(width: 248, height: 150)
+                .padding(10)
+                .frame(width: 330, height: 210)
             }
-            Text(entry.preferredTitle(language: store.titleLanguage))
-                .font(.headline)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            HStack(spacing: 8) {
-                Text(entry.totalEpisodes > 0
-                     ? "\(entry.watchedEpisodes) / \(entry.totalEpisodes) حلقة"
-                     : "\(entry.watchedEpisodes) حلقة")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(Color.accentColor)
-                if let remaining, remaining > 0 {
-                    Text("باقي \(remaining)")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                Spacer()
-                if entry.totalEpisodes > 0 {
-                    Text("\(Int((entry.progressFraction * 100).rounded()))%")
-                        .font(.caption.bold())
-                        .foregroundColor(.secondary)
-                }
-            }
-            if entry.totalEpisodes > 0 {
-                ProgressView(value: entry.progressFraction)
-                    .tint(Color.accentColor)
-            }
+            .frame(width: 330, height: 210)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             StremioPlayButton(entry: entry, compact: false)
+                .frame(width: 330)
         }
-        .frame(width: 248, alignment: .leading)
-        .padding(14)
-        .nexepCard(cornerRadius: 24, glow: true)
+        .frame(width: 330, alignment: .leading)
     }
 
     private var favoritesSection: some View {
@@ -1378,12 +1390,10 @@ struct HomeView: View {
                             .foregroundColor(Color.accentColor)
                         if entry.totalEpisodes > 0 {
                             ProgressView(value: entry.progressFraction)
-                                .tint(Color.accentColor)
+                                .tint(NexepTheme.teal)
                         }
                     }
                     .frame(width: 128, alignment: .leading)
-                    .padding(8)
-                    .nexepCard(cornerRadius: 20)
                 }
             }
             .padding(.vertical, 2)
@@ -1467,8 +1477,6 @@ struct HomeView: View {
             }
         }
         .frame(width: 128, alignment: .leading)
-                    .padding(8)
-                    .nexepCard(cornerRadius: 20)
         }
         .buttonStyle(.plain)
     }
@@ -1497,7 +1505,7 @@ struct HomeView: View {
             discoverRow("جديد", systemImage: "sparkles", items: discover.fresh)
         }
         if store.isHomeSectionVisible("top"), !discover.top.isEmpty {
-            discoverRow("أفضل 10 على مدى التاريخ", systemImage: "trophy.fill", items: discover.top, ranked: true)
+            topRankedList
         }
         if !anyDiscoverVisible {
             EmptyView()
@@ -1520,6 +1528,52 @@ struct HomeView: View {
 
     private var anyDiscoverVisible: Bool {
         ["popular", "fresh", "top"].contains { store.isHomeSectionVisible($0) }
+    }
+
+    /// Numbered top-10 list (4.6 size variety): big rank
+    /// numerals, small posters, no boxes.
+    private var topRankedList: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("أفضل 10 على مدى التاريخ", systemImage: "trophy.fill")
+            ForEach(Array(discover.top.prefix(10).enumerated()),
+                    id: \.element.id) { index, item in
+                Button { selectedDiscoverItem = item } label: {
+                    HStack(spacing: 12) {
+                        Text("\(index + 1)")
+                            .font(.system(size: 34, weight: .heavy, design: .rounded))
+                            .foregroundColor(index < 3
+                                ? NexepTheme.coral : NexepTheme.textSecondary)
+                            .frame(width: 44)
+                        AsyncImage(url: item.coverURL) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image.resizable().scaledToFill()
+                            default:
+                                recommendationPlaceholder
+                            }
+                        }
+                        .frame(width: 46, height: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.displayTitle)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundColor(.primary)
+                                .lineLimit(1)
+                            if let score = item.averageScore, score > 0 {
+                                Label(String(format: "%.1f", Double(score) / 10.0),
+                                      systemImage: "star.fill")
+                                    .font(.caption)
+                                    .foregroundColor(.yellow)
+                            }
+                        }
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if index < 9 { Divider().opacity(0.4) }
+            }
+        }
     }
 
     private func discoverRow(
@@ -1588,8 +1642,6 @@ struct HomeView: View {
             }
         }
         .frame(width: 128, alignment: .leading)
-                    .padding(8)
-                    .nexepCard(cornerRadius: 20)
 
         Button {
             selectedDiscoverItem = item

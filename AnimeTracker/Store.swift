@@ -388,8 +388,12 @@ final class Store: ObservableObject {
             ?? AccentTheme.defaultHex
         watchRegion = UserDefaults.standard.string(forKey: Self.watchRegionKey) ?? "SA"
         titleLanguage = UserDefaults.standard.string(forKey: Self.titleLanguageKey) ?? "english"
+        // 4.6: calmer home by default (continue + recommendations
+        // + top 10 + weekly). Only when the user never saved a
+        // choice; saved choices are respected untouched.
         hiddenHomeSections = UserDefaults.standard.stringArray(
-            forKey: Self.hiddenHomeSectionsKey) ?? []
+            forKey: Self.hiddenHomeSectionsKey)
+            ?? ["stats", "trending", "popular", "fresh"]
         if UserDefaults.standard.object(forKey: Self.spoilerShieldKey) != nil {
             spoilerShieldEnabled = UserDefaults.standard.bool(forKey: Self.spoilerShieldKey)
         }
@@ -1494,6 +1498,12 @@ final class Store: ObservableObject {
         if updated.upcomingEpisodes == nil {
             updated.upcomingEpisodes = old.upcomingEpisodes
         }
+        // Episode ratings are manual state (4.6); a stale detail
+        // copy must not wipe them. Clearing goes through
+        // setEpisodeRating, which writes entries directly.
+        if updated.episodeRatings == nil {
+            updated.episodeRatings = old.episodeRatings
+        }
         if updated.watchedSet != old.watchedSet {
             var removed = Set(old.manuallyRemovedEpisodeNumbers ?? [])
             removed.formUnion(old.watchedSet.subtracting(updated.watchedSet))
@@ -1514,6 +1524,22 @@ final class Store: ObservableObject {
             durationMinutes: updated.episodeRuntimeMinutes
         )
         Task { await refreshNotifications() }
+    }
+
+    /// One-tap episode rating (Nexep 4.6). Manual state: sync
+    /// merges never read or overwrite episodeRatings.
+    func setEpisodeRating(_ entry: AnimeEntry, episode: Int, rating: Double) {
+        guard episode > 0,
+              let index = entries.firstIndex(where: { $0.id == entry.id })
+        else { return }
+        var ratings = entries[index].episodeRatings ?? [:]
+        if rating <= 0 {
+            ratings.removeValue(forKey: String(episode))
+        } else {
+            ratings[String(episode)] = min(10, max(0, rating))
+        }
+        entries[index].episodeRatings = ratings.isEmpty ? nil : ratings
+        saveEntries()
     }
 
     /// Toggles one episode in the grid: watched {1,2,5} is kept

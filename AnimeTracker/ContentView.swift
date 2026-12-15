@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreSpotlight
 
 struct ContentView: View {
     @EnvironmentObject private var store: Store
@@ -10,6 +11,7 @@ struct ContentView: View {
     @State private var selectedTab = 0
     /// Pushes Settings inside the profile tab (from Home / Discover).
     @State private var settingsRequested = false
+    @State private var spotlightEntry: AnimeEntry?
 
     private var colorScheme: ColorScheme? {
         switch store.appearanceMode {
@@ -77,7 +79,34 @@ struct ContentView: View {
         .tint(Color(hex: store.accentColorHex) ?? Color.accentColor)
         .preferredColorScheme(colorScheme)
         .environment(\.layoutDirection, store.interfaceDirection == "ltr" ? .leftToRight : .rightToLeft)
+        .onReceive(NotificationCenter.default.publisher(
+            for: .nexepQuickAction)) { note in
+            switch note.object as? String {
+            case "continue": selectedTab = 0
+            case "search": selectedTab = 1
+            case "schedule": selectedTab = 2
+            default: break
+            }
+        }
+        .onContinueUserActivity(CSSearchableItemActionType) { activity in
+            if let identifier = activity.userInfo?[
+                CSSearchableItemActivityIdentifier] as? String,
+               let uuid = UUID(uuidString: identifier),
+               let found = store.entry(id: uuid) {
+                spotlightEntry = found
+            }
+        }
+        .sheet(item: $spotlightEntry) { found in
+            NavigationStack {
+                EntryDetailView(entry: found)
+            }
+            .environmentObject(store)
+        }
+        .onChange(of: store.entries.count) { _ in
+            SpotlightIndexer.index(entries: store.entries)
+        }
         .onAppear {
+            SpotlightIndexer.index(entries: store.entries)
             store.refreshAppleCredentialState()
             store.syncStremioIfConnected()
             Task {

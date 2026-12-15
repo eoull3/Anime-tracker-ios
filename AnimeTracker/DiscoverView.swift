@@ -22,6 +22,7 @@ struct DiscoverView: View {
     @State private var isLoadingMore = false
     @State private var errorMessage: String?
     @State private var addingIds: Set<Int> = []
+    @State private var showingTraceSearch = false
     @State private var addedMessage: String?
 
     private let tmdbService = TMDBService()
@@ -37,6 +38,9 @@ struct DiscoverView: View {
                 }
             }
             .nexepBackground()
+            .sheet(isPresented: $showingTraceSearch) {
+                TraceSearchView().environmentObject(store)
+            }
             .navigationTitle("اكتشف أنمي")
             .toolbar {
                 if !embedded {
@@ -118,6 +122,17 @@ struct DiscoverView: View {
     private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                Button { showingTraceSearch = true } label: {
+                    Label("وش هالأنمي؟ — ابحث بلقطة شاشة",
+                          systemImage: "camera.viewfinder")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(NexepTheme.violet,
+                                    in: RoundedRectangle(cornerRadius: 16))
+                        .foregroundColor(.white)
+                }
+                .buttonStyle(.plain)
                 Text(isSearching ? "نتائج البحث" : "الأكثر رواجًا الآن")
                     .font(.headline)
 
