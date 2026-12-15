@@ -15,6 +15,15 @@
       "tintColor": "7C3AED",
       "versions": [
         {
+          "version": "4.4",
+          "buildVersion": "29",
+          "date": "2026-12-14",
+          "localizedDescription": "بصمة ذوقك في الإحصائيات: ملف ذوقك من قائمتك وتقييماتك ومفضلاتك وسجل مشاهدتك الحقيقي، مع زر مشاركة.",
+          "downloadURL": "https://github.com/eoull3/Anime-tracker-ios/releases/download/v4.4/AnimeTracker-unsigned.ipa",
+          "size": 3206997,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "4.3",
           "buildVersion": "28",
           "date": "2026-12-12",
