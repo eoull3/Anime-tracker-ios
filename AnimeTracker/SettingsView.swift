@@ -93,6 +93,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            .nexepBackground()
             .navigationTitle("الإعدادات")
             .onAppear {
                 tmdbKeyInput = store.tmdbApiKey

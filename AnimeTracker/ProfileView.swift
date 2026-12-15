@@ -245,6 +245,7 @@ struct ProfileView: View {
             }
             .padding(.bottom, 28)
         }
+        .nexepBackground()
         .ignoresSafeArea(edges: .top)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)

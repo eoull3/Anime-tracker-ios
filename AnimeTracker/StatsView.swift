@@ -267,6 +267,7 @@ struct StatsView: View {
                 }
                 .padding()
             }
+            .nexepBackground()
             .navigationTitle("إحصائيات")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {

@@ -67,6 +67,7 @@ struct EntryDetailView: View {
                 EpisodeCardsSection(entry: entry)
             }
         }
+        .nexepBackground()
         .navigationTitle(entry.preferredTitle(language: store.titleLanguage))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

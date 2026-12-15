@@ -144,6 +144,7 @@ struct NewsView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .nexepBackground()
             .navigationTitle("أخبار الأنمي")
             .searchable(text: $searchText, prompt: "ابحث في الأخبار")
             .refreshable { await load(force: true) }

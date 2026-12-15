@@ -36,6 +36,7 @@ struct DiscoverView: View {
                     content
                 }
             }
+            .nexepBackground()
             .navigationTitle("اكتشف أنمي")
             .toolbar {
                 if !embedded {

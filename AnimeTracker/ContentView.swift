@@ -40,25 +40,29 @@ struct ContentView: View {
                 .tabItem {
                     Label("الرئيسية", systemImage: "house.fill")
                 }
+                .toolbar(.hidden, for: .tabBar)
                 .tag(0)
 
             DiscoverView(onOpenSettings: { selectedTab = 4; settingsRequested = true }, embedded: true)
                 .tabItem {
                     Label("بحث", systemImage: "magnifyingglass")
                 }
-                .tag(1)
+                .toolbar(.hidden, for: .tabBar)
+            .tag(1)
 
             ScheduleView()
                 .tabItem {
                     Label("الجدول", systemImage: "calendar")
                 }
-                .tag(2)
+                .toolbar(.hidden, for: .tabBar)
+            .tag(2)
 
             NewsView()
                 .tabItem {
                     Label("الأخبار", systemImage: "newspaper.fill")
                 }
-                .tag(3)
+                .toolbar(.hidden, for: .tabBar)
+            .tag(3)
 
             NavigationStack {
                 ProfileView(settingsRequested: $settingsRequested)
@@ -66,8 +70,10 @@ struct ContentView: View {
             .tabItem {
                 Label("الملف الشخصي", systemImage: "person.crop.circle.fill")
             }
+            .toolbar(.hidden, for: .tabBar)
             .tag(4)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { pillTabBar }
         .tint(Color(hex: store.accentColorHex) ?? Color.accentColor)
         .preferredColorScheme(colorScheme)
         .environment(\.layoutDirection, store.interfaceDirection == "ltr" ? .leftToRight : .rightToLeft)
@@ -103,5 +109,61 @@ struct ContentView: View {
                 break
             }
         }
+    }
+
+    // MARK: - Pill tab bar (4.5 redesign)
+
+    private struct TabItem: Identifiable {
+        let index: Int
+        let title: String
+        let icon: String
+        var id: Int { index }
+    }
+
+    private static let tabItems: [TabItem] = [
+        TabItem(index: 0, title: "الرئيسية", icon: "house.fill"),
+        TabItem(index: 1, title: "بحث", icon: "magnifyingglass"),
+        TabItem(index: 2, title: "الجدول", icon: "calendar"),
+        TabItem(index: 3, title: "الأخبار", icon: "newspaper.fill"),
+        TabItem(index: 4, title: "الملف الشخصي", icon: "person.crop.circle.fill")
+    ]
+
+    /// Floating pill tab bar from the approved mockup: rounded
+    /// card items, the active one filled violet.
+    private var pillTabBar: some View {
+        HStack(spacing: 8) {
+            ForEach(Self.tabItems) { item in
+                let active = selectedTab == item.index
+                Button {
+                    tabSelection.wrappedValue = item.index
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: item.icon)
+                            .font(.headline)
+                        Text(item.title)
+                            .font(.caption2.weight(active ? .bold : .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .foregroundColor(active ? .white : .secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(
+                        active
+                            ? AnyShapeStyle(LinearGradient(
+                                colors: [NexepTheme.violet, NexepTheme.deepViolet],
+                                startPoint: .topLeading, endPoint: .bottomTrailing))
+                            : AnyShapeStyle(Color.secondary.opacity(0.12)),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.title)
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .background(.ultraThinMaterial)
     }
 }

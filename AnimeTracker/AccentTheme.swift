@@ -57,3 +57,101 @@ extension Color {
         return String(format: "%02X%02X%02X", r, g, b)
     }
 }
+
+// MARK: - Nexep design system (4.5 redesign)
+//
+// Direction approved by Ghazoul on 2026-12-14: deep purple
+// night background, large rounded glowing cards, poster rows in
+// rounded cards, and a pill tab bar with a filled purple active
+// item. Adaptive: light mode gets a pale lavender version.
+
+enum NexepTheme {
+    static let violet = Color(hex: "8B5CF6") ?? .purple
+    static let deepViolet = Color(hex: "7C3AED") ?? .purple
+
+    static func backgroundGradient(dark: Bool) -> LinearGradient {
+        if dark {
+            return LinearGradient(
+                colors: [Color(hex: "160B2E")!, Color(hex: "0D0718")!, Color(hex: "120826")!],
+                startPoint: .top, endPoint: .bottom)
+        }
+        return LinearGradient(
+            colors: [Color(hex: "F3EEFF")!, Color(hex: "E9E2FB")!, Color(hex: "F7F4FF")!],
+            startPoint: .top, endPoint: .bottom)
+    }
+
+    static func cardFill(dark: Bool) -> Color {
+        dark ? Color(hex: "241243")!.opacity(0.85) : Color.white.opacity(0.85)
+    }
+
+    static func cardStroke(dark: Bool) -> Color {
+        violet.opacity(dark ? 0.35 : 0.25)
+    }
+}
+
+private struct NexepBackgroundModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .background(
+                ZStack {
+                    NexepTheme.backgroundGradient(dark: colorScheme == .dark)
+                    // Soft violet glow at the top, like the mockup.
+                    RadialGradient(
+                        colors: [NexepTheme.violet.opacity(colorScheme == .dark ? 0.28 : 0.18), .clear],
+                        center: .top, startRadius: 10, endRadius: 420)
+                }
+                .ignoresSafeArea()
+            )
+    }
+}
+
+private struct NexepCardModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    var cornerRadius: CGFloat = 22
+    var glow: Bool = false
+    func body(content: Content) -> some View {
+        let dark = colorScheme == .dark
+        return content
+            .background(NexepTheme.cardFill(dark: dark),
+                        in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(NexepTheme.cardStroke(dark: dark), lineWidth: 1))
+            .shadow(color: NexepTheme.deepViolet.opacity(glow ? 0.45 : 0.18),
+                    radius: glow ? 18 : 8, x: 0, y: glow ? 6 : 3)
+    }
+}
+
+extension View {
+    /// App-wide purple night background (4.5).
+    func nexepBackground() -> some View { modifier(NexepBackgroundModifier()) }
+
+    /// Rounded glowing card surface (4.5).
+    func nexepCard(cornerRadius: CGFloat = 22, glow: Bool = false) -> some View {
+        modifier(NexepCardModifier(cornerRadius: cornerRadius, glow: glow))
+    }
+}
+
+/// Section title in the new style: bold title with a violet icon
+/// chip, matching the approved mockup's «أكمل المشاهدة» header.
+struct NexepSectionHeader: View {
+    let title: String
+    let systemImage: String
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.subheadline.bold())
+                .foregroundColor(.white)
+                .frame(width: 32, height: 32)
+                .background(
+                    LinearGradient(colors: [NexepTheme.violet, NexepTheme.deepViolet],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Text(title)
+                .font(.title3.bold())
+            Spacer()
+        }
+    }
+}

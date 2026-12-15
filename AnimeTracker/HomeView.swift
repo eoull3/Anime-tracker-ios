@@ -323,6 +323,7 @@ struct HomeView: View {
                 }
                 .padding()
             }
+            .nexepBackground()
             .navigationTitle("الرئيسية")
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showingCustomize) {
@@ -386,6 +387,13 @@ struct HomeView: View {
     /// (the account card was removed; the profile has its own tab).
     private var profileHeader: some View {
         HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("مرحبًا، \(store.profileDisplayName == "ضيف" ? "غزول" : store.profileDisplayName)")
+                    .font(.title2.bold())
+                Text("Nexep • تابع أنميك")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(NexepTheme.violet)
+            }
             Spacer()
 
             Button {
@@ -1114,8 +1122,7 @@ struct HomeView: View {
         }
         .frame(width: 150, alignment: .leading)
         .padding(10)
-        .background(Color.secondary.opacity(0.10))
-        .cornerRadius(16)
+        .nexepCard(cornerRadius: 20)
         }
         .buttonStyle(.plain)
     }
@@ -1298,10 +1305,11 @@ struct HomeView: View {
                     .tint(Color.accentColor)
             }
         }
+            StremioPlayButton(entry: entry, compact: false)
+        }
         .frame(width: 248, alignment: .leading)
-        .padding(12)
-        .background(Color.secondary.opacity(0.08))
-        .cornerRadius(20)
+        .padding(14)
+        .nexepCard(cornerRadius: 24, glow: true)
     }
 
     private var favoritesSection: some View {
@@ -1375,6 +1383,8 @@ struct HomeView: View {
                         }
                     }
                     .frame(width: 128, alignment: .leading)
+                    .padding(8)
+                    .nexepCard(cornerRadius: 20)
                 }
             }
             .padding(.vertical, 2)
@@ -1458,6 +1468,8 @@ struct HomeView: View {
             }
         }
         .frame(width: 128, alignment: .leading)
+                    .padding(8)
+                    .nexepCard(cornerRadius: 20)
         }
         .buttonStyle(.plain)
     }
@@ -1577,6 +1589,8 @@ struct HomeView: View {
             }
         }
         .frame(width: 128, alignment: .leading)
+                    .padding(8)
+                    .nexepCard(cornerRadius: 20)
 
         Button {
             selectedDiscoverItem = item
@@ -1589,9 +1603,7 @@ struct HomeView: View {
     // MARK: - Helpers
 
     private func sectionHeader(_ title: String, systemImage: String) -> some View {
-        Label(title, systemImage: systemImage)
-            .font(.title3.bold())
-            .foregroundColor(.primary)
+        NexepSectionHeader(title: title, systemImage: systemImage)
     }
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {

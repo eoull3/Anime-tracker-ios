@@ -189,6 +189,7 @@ struct ScheduleView: View {
                 }
                 .padding()
             }
+            .nexepBackground()
             .navigationTitle("الجدول")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
