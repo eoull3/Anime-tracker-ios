@@ -1304,7 +1304,6 @@ struct HomeView: View {
                 ProgressView(value: entry.progressFraction)
                     .tint(Color.accentColor)
             }
-        }
             StremioPlayButton(entry: entry, compact: false)
         }
         .frame(width: 248, alignment: .leading)
