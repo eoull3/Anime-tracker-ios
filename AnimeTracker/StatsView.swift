@@ -48,6 +48,7 @@ struct StatsView: View {
     @State private var period: StatsPeriod = .month
     @State private var calendarMonth = Date()
     @State private var selectedCalendarDay = Calendar.current.startOfDay(for: Date())
+    @AppStorage("nexep.weeklyEpisodeGoal") private var weeklyGoal = 10
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -251,6 +252,7 @@ struct StatsView: View {
         ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     MonthlySummaryHomeCard()
+                    weeklyChallengeSection
                     tasteFingerprintSection
                     if store.watchEvents.isEmpty {
                         emptyState
@@ -1011,6 +1013,137 @@ struct StatsView: View {
                 colors: [Color.accentColor.opacity(0.16), Color.secondary.opacity(0.08)],
                 startPoint: .topLeading, endPoint: .bottomTrailing),
             in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    // MARK: - Weekly challenge
+
+    /// Episodes watched in the current calendar week, from the real
+    /// watch log only (historical imports never count).
+    private var weeklyChallenge: (watched: Int, activeDays: Int, daysLeft: Int, bestWeek: Int) {
+        let calendar = Calendar.current
+        let now = Date()
+        let interval = calendar.dateInterval(of: .weekOfYear, for: now)
+        let thisWeek = activityEvents.filter { interval?.contains($0.date) ?? false }
+        let activeDays = Set(thisWeek.map { calendar.startOfDay(for: $0.date) }).count
+        var daysLeft = 1
+        if let interval {
+            let today = calendar.startOfDay(for: now)
+            let lastDay = calendar.startOfDay(for: interval.end.addingTimeInterval(-1))
+            daysLeft = max(1, (calendar.dateComponents([.day], from: today, to: lastDay).day ?? 0) + 1)
+        }
+        var perWeek: [String: Int] = [:]
+        for event in activityEvents {
+            let parts = calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: event.date)
+            perWeek["\(parts.yearForWeekOfYear ?? 0)-\(parts.weekOfYear ?? 0)", default: 0] += 1
+        }
+        return (thisWeek.count, activeDays, daysLeft, perWeek.values.max() ?? 0)
+    }
+
+    private var weeklyChallengeSection: some View {
+        let challenge = weeklyChallenge
+        let goal = max(1, weeklyGoal)
+        let fraction = min(1, Double(challenge.watched) / Double(goal))
+        let remaining = max(0, goal - challenge.watched)
+        let perDay = remaining == 0 ? 0
+            : Int(ceil(Double(remaining) / Double(max(1, challenge.daysLeft))))
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Label("تحدي الأسبوع", systemImage: "target")
+                    .font(.headline)
+                    .foregroundColor(Color.accentColor)
+                Spacer()
+                if challenge.bestWeek > 0 {
+                    Label("أفضل أسبوع: \(challenge.bestWeek)", systemImage: "crown.fill")
+                        .font(.caption.bold())
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            HStack(spacing: 18) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.secondary.opacity(0.18), lineWidth: 10)
+                    Circle()
+                        .trim(from: 0, to: fraction)
+                        .stroke(
+                            remaining == 0 ? Color.green : Color.accentColor,
+                            style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.easeInOut(duration: 0.5), value: fraction)
+                    VStack(spacing: 0) {
+                        Text("\(challenge.watched)")
+                            .font(.title.bold())
+                        Text("من \(goal)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .frame(width: 104, height: 104)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    if remaining == 0 {
+                        Label("خلصت تحدي هالأسبوع", systemImage: "party.popper.fill")
+                            .font(.subheadline.bold())
+                            .foregroundColor(.green)
+                        Text("كل حلقة زيادة هالأسبوع ترفع أفضل أسبوع عندك.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    } else {
+                        Text("باقي \(remaining) حلقة على هدفك")
+                            .font(.subheadline.bold())
+                        Label("\(perDay) باليوم خلال \(challenge.daysLeft) أيام وتخلصه",
+                              systemImage: "calendar")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Label("نشط \(challenge.activeDays) من 7 أيام هالأسبوع",
+                          systemImage: "flame.fill")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("هدفك الأسبوعي (حلقات)")
+                    .font(.caption.bold())
+                    .foregroundColor(.secondary)
+                HStack(spacing: 8) {
+                    ForEach([5, 10, 15, 20, 30], id: \.self) { option in
+                        Button {
+                            weeklyGoal = option
+                        } label: {
+                            Text("\(option)")
+                                .font(.subheadline.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(
+                                    goal == option
+                                        ? Color.accentColor
+                                        : Color.secondary.opacity(0.14),
+                                    in: Capsule())
+                                .foregroundColor(goal == option ? .white : .primary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("هدف \(option) حلقة بالأسبوع")
+                        .accessibilityAddTraits(goal == option ? [.isSelected] : [])
+                    }
+                }
+            }
+
+            Text("ينحسب من سجل مشاهدتك الحقيقي هالأسبوع فقط، والمستورد تاريخيًا ما يدخل فيه.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(
+            LinearGradient(
+                colors: [Color.accentColor.opacity(0.14), Color.secondary.opacity(0.08)],
+                startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 20))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("تحدي الأسبوع: شاهدت \(challenge.watched) من \(goal) حلقة")
     }
 
     // MARK: - Streaks
