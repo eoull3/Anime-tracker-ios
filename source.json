@@ -15,6 +15,15 @@
       "tintColor": "7C3AED",
       "versions": [
         {
+          "version": "4.8",
+          "buildVersion": "33",
+          "date": "2026-12-18",
+          "localizedDescription": "فلتر أنواع جديد في قائمتي: شرائح بأنواع أعمالك وعدّاداتها تُدمج مع فلتر الحالة والبحث، مع عدّاد نتائج وزر مسح الفلاتر. وفرز أذكى: الأقرب للإنهاء، الأعلى تقدمًا، الأحدث سنة. والبحث صار يطابق النوع أيضًا.",
+          "downloadURL": "https://github.com/eoull3/Anime-tracker-ios/releases/download/v4.8/AnimeTracker-unsigned.ipa",
+          "size": 3529151,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "4.7",
           "buildVersion": "32",
           "date": "2026-12-17",
