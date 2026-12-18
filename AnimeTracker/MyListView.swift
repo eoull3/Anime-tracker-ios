@@ -38,9 +38,21 @@ private enum ListFilter: Equatable {
 private enum ListSort: String, CaseIterable, Identifiable {
     case recent = "الأحدث مشاهدة"
     case rating = "الأعلى تقييمًا"
+    case closest = "الأقرب للإنهاء"
+    case progress = "الأعلى تقدمًا"
+    case newestYear = "الأحدث سنة"
     case name = "الاسم"
 
     var id: String { rawValue }
+}
+
+/// One genre present in the user's own list, with how many of
+/// their works carry it (Nexep 4.8).
+private struct ListGenreCount: Identifiable {
+    let name: String
+    let count: Int
+
+    var id: String { name }
 }
 
 // MARK: - Full list (lives in the profile now)
@@ -52,6 +64,7 @@ struct FullListView: View {
     var initialStatus: WatchStatus? = nil
     @State private var searchText = ""
     @State private var filter: ListFilter = .all
+    @State private var selectedGenre: String? = nil
     @State private var sort: ListSort = .recent
     @State private var showingDiscover = false
     @State private var showingRandomPick = false
@@ -65,7 +78,33 @@ struct FullListView: View {
     }
 
     private var isDefaultView: Bool {
-        filter == .all && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        filter == .all && selectedGenre == nil
+            && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Genres actually present in the visible list, most common
+    /// first — the filter never offers a genre with no works.
+    private var availableGenres: [ListGenreCount] {
+        var counts: [String: Int] = [:]
+        for entry in store.visibleEntries {
+            for genre in Set(entry.genres.map {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            }) where !genre.isEmpty {
+                counts[genre, default: 0] += 1
+            }
+        }
+        return counts
+            .map { ListGenreCount(name: $0.key, count: $0.value) }
+            .sorted {
+                if $0.count != $1.count { return $0.count > $1.count }
+                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+    }
+
+    private func clearFilters() {
+        filter = .all
+        selectedGenre = nil
+        searchText = ""
     }
 
     private var filteredEntries: [AnimeEntry] {
@@ -82,12 +121,22 @@ struct FullListView: View {
             case .status(let status):
                 if isHidden || entry.status != status { return false }
             }
+            if let selectedGenre {
+                let matchesGenre = entry.genres.contains {
+                    $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                        .localizedCaseInsensitiveCompare(selectedGenre) == .orderedSame
+                }
+                if !matchesGenre { return false }
+            }
             if !query.isEmpty {
                 let matchesTitle = entry.title.localizedCaseInsensitiveContains(query)
                 let matchesOriginal = entry.originalTitle.localizedCaseInsensitiveContains(query)
                     || (entry.englishTitle ?? "").localizedCaseInsensitiveContains(query)
                     || (entry.arabicTitle ?? "").localizedCaseInsensitiveContains(query)
-                if !matchesTitle && !matchesOriginal { return false }
+                let matchesGenre = entry.genres.contains {
+                    $0.localizedCaseInsensitiveContains(query)
+                }
+                if !matchesTitle && !matchesOriginal && !matchesGenre { return false }
             }
             return true
         }
@@ -108,6 +157,46 @@ struct FullListView: View {
         case .rating:
             return entries.sorted {
                 if $0.rating != $1.rating { return $0.rating > $1.rating }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+        case .closest:
+            // Started, unfinished works first, fewest episodes
+            // left at the top; unstarted/unknown-length next,
+            // finished last.
+            func rank(_ entry: AnimeEntry) -> Int {
+                if entry.isFinished { return 2 }
+                if entry.watchedEpisodes > 0 && entry.totalEpisodes > 0 { return 0 }
+                return 1
+            }
+            func remaining(_ entry: AnimeEntry) -> Int {
+                guard entry.totalEpisodes > 0 else { return Int.max }
+                return max(0, entry.totalEpisodes - entry.watchedEpisodes)
+            }
+            return entries.sorted {
+                if rank($0) != rank($1) { return rank($0) < rank($1) }
+                if remaining($0) != remaining($1) {
+                    return remaining($0) < remaining($1)
+                }
+                if $0.progressFraction != $1.progressFraction {
+                    return $0.progressFraction > $1.progressFraction
+                }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+        case .progress:
+            return entries.sorted {
+                if $0.progressFraction != $1.progressFraction {
+                    return $0.progressFraction > $1.progressFraction
+                }
+                if $0.watchedEpisodes != $1.watchedEpisodes {
+                    return $0.watchedEpisodes > $1.watchedEpisodes
+                }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+        case .newestYear:
+            return entries.sorted {
+                let left = $0.firstAirYear ?? 0
+                let right = $1.firstAirYear ?? 0
+                if left != right { return left > right }
                 return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
             }
         case .name:
@@ -261,6 +350,27 @@ struct FullListView: View {
 
                     filterChips
 
+                    if availableGenres.count >= 2 {
+                        genreChips
+                    }
+
+                    if !isDefaultView {
+                        HStack(spacing: 8) {
+                            Label("\(filteredEntries.count) نتيجة", systemImage: "line.3.horizontal.decrease.circle.fill")
+                                .font(.caption.bold())
+                                .foregroundColor(Color.accentColor)
+                            if let selectedGenre {
+                                Text("النوع: \(selectedGenre)")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Button("مسح الفلاتر") { clearFilters() }
+                                .font(.caption.bold())
+                        }
+                    }
+
                     if !randomPickCandidates.isEmpty {
                         randomPickBanner
                     }
@@ -272,9 +382,15 @@ struct FullListView: View {
 
             Section {
                 if filteredEntries.isEmpty {
-                    Text(filter == .hidden
-                         ? "ما عندك أنميات مخفية من التتبع."
-                         : "لا توجد نتائج مطابقة. جرّب فلترًا أو بحثًا ثانيًا.")
+                    VStack(spacing: 10) {
+                        Text(filter == .hidden && selectedGenre == nil
+                             ? "ما عندك أنميات مخفية من التتبع."
+                             : "لا توجد نتائج مطابقة. جرّب فلترًا أو نوعًا أو بحثًا ثانيًا.")
+                        if !isDefaultView {
+                            Button("مسح الفلاتر") { clearFilters() }
+                                .font(.subheadline.bold())
+                        }
+                    }
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
@@ -367,6 +483,48 @@ struct FullListView: View {
                 }
                 chip(title: "مفضلة", count: count(for: .favorites), value: .favorites)
                 chip(title: "مخفي", count: count(for: .hidden), value: .hidden)
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    /// Genre filter (Nexep 4.8): combines with the status filter
+    /// and search above; tapping the selected genre clears it.
+    private var genreChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Label("النوع", systemImage: "theatermasks.fill")
+                    .font(.footnote.bold())
+                    .foregroundColor(.secondary)
+                ForEach(availableGenres) { genre in
+                    let isSelected = selectedGenre == genre.name
+                    Button {
+                        selectedGenre = isSelected ? nil : genre.name
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(genre.name)
+                            Text("\(genre.count)")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(isSelected
+                                    ? Color.white.opacity(0.25)
+                                    : Color.secondary.opacity(0.25))
+                                .clipShape(Capsule())
+                        }
+                        .font(.footnote.weight(isSelected ? .bold : .regular))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(isSelected
+                            ? Color.accentColor
+                            : Color.secondary.opacity(0.16))
+                        .foregroundColor(isSelected ? .white : .primary)
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("فلتر النوع \(genre.name)، \(genre.count) عمل")
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                }
             }
             .padding(.vertical, 2)
         }
