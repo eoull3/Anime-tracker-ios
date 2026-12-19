@@ -253,6 +253,7 @@ struct StatsView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     MonthlySummaryHomeCard()
                     weeklyChallengeSection
+                    recordsSection
                     tasteFingerprintSection
                     if store.watchEvents.isEmpty {
                         emptyState
@@ -1144,6 +1145,175 @@ struct StatsView: View {
             in: RoundedRectangle(cornerRadius: 20))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("تحدي الأسبوع: شاهدت \(challenge.watched) من \(goal) حلقة")
+    }
+
+    // MARK: - Records hall (Nexep 4.9)
+    //
+    // «قاعة أرقامك»: all-time personal records from the real watch
+    // log only (historical imports excluded, same rule as the
+    // streak and weekly challenge): biggest single day, the anime
+    // with the most actually-watched episodes, best month, and
+    // how long tracking has been running.
+
+    private var biggestDay: (day: Date, count: Int)? {
+        let calendar = Calendar.current
+        var counts: [Date: Int] = [:]
+        for event in activityEvents {
+            counts[calendar.startOfDay(for: event.date), default: 0] += 1
+        }
+        guard let best = counts.max(by: {
+            $0.value != $1.value ? $0.value < $1.value : $0.key < $1.key
+        }) else { return nil }
+        return (best.key, best.value)
+    }
+
+    private var bestMonth: (month: Date, count: Int)? {
+        let calendar = Calendar.current
+        var counts: [Date: Int] = [:]
+        for event in activityEvents {
+            let parts = calendar.dateComponents([.year, .month], from: event.date)
+            if let monthStart = calendar.date(from: parts) {
+                counts[monthStart, default: 0] += 1
+            }
+        }
+        guard let best = counts.max(by: {
+            $0.value != $1.value ? $0.value < $1.value : $0.key < $1.key
+        }) else { return nil }
+        return (best.key, best.value)
+    }
+
+    private var mostWatchedAnime: (entry: AnimeEntry, count: Int)? {
+        var counts: [UUID: Int] = [:]
+        for event in activityEvents {
+            counts[event.entryId, default: 0] += 1
+        }
+        let ranked = counts
+            .compactMap { id, count -> (entry: AnimeEntry, count: Int)? in
+                guard let entry = entriesById[id] else { return nil }
+                return (entry, count)
+            }
+            .sorted {
+                if $0.count != $1.count { return $0.count > $1.count }
+                return $0.entry.title.localizedCaseInsensitiveCompare($1.entry.title)
+                    == .orderedAscending
+            }
+        return ranked.first
+    }
+
+    private var trackingStart: (firstDay: Date, days: Int)? {
+        guard let first = activityEvents.map(\.date).min() else { return nil }
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: first)
+        let today = calendar.startOfDay(for: Date())
+        let days = (calendar.dateComponents([.day], from: start, to: today).day ?? 0) + 1
+        return (start, max(1, days))
+    }
+
+    private var recordsShareText: String {
+        var lines = ["قاعة أرقامي في Nexep"]
+        if let top = mostWatchedAnime {
+            lines.append("أكثر أنمي شاهدته فعليًا: \(top.entry.title) (\(top.count) حلقة)")
+        }
+        if let day = biggestDay {
+            lines.append("أكبر يوم: \(day.count) حلقة في \(Self.dateFormatter.string(from: day.day))")
+        }
+        if let month = bestMonth {
+            lines.append("أفضل شهر: \(Self.monthYearFormatter.string(from: month.month)) (\(month.count) حلقة)")
+        }
+        if let start = trackingStart {
+            lines.append("أتتبع من \(start.days) يوم، ونشط في \(watchedDays.count) يوم")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private var recordsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("قاعة أرقامك", systemImage: "medal.fill")
+                    .font(.headline)
+                    .foregroundColor(Color.accentColor)
+                Spacer()
+                if !activityEvents.isEmpty {
+                    ShareLink(item: recordsShareText) {
+                        Label("شاركها", systemImage: "square.and.arrow.up")
+                            .font(.caption.bold())
+                    }
+                }
+            }
+
+            if activityEvents.isEmpty {
+                Text("أرقامك القياسية بتظهر هنا بعد أول حلقة تسجلها: أكبر يوم، وأكثر أنمي تشاهده، وأفضل شهر.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            } else {
+                if let top = mostWatchedAnime {
+                    HStack(spacing: 12) {
+                        AsyncImage(url: top.entry.posterURL) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image.resizable().scaledToFill()
+                            default:
+                                statsPosterPlaceholder
+                            }
+                        }
+                        .frame(width: 52, height: 76)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("أكثر أنمي شاهدته فعليًا", systemImage: "crown.fill")
+                                .font(.caption.bold())
+                                .foregroundColor(Color.accentColor)
+                            Text(top.entry.title)
+                                .font(.headline)
+                                .lineLimit(2)
+                            Text("\(top.count) حلقة في سجل مشاهدتك الحقيقي")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(12)
+                    .background(Color.secondary.opacity(0.10))
+                    .cornerRadius(16)
+                }
+
+                LazyVGrid(columns: columns, spacing: 12) {
+                    if let day = biggestDay {
+                        statCard(
+                            title: "أكبر يوم — \(Self.dateFormatter.string(from: day.day))",
+                            value: "\(day.count) حلقة",
+                            systemImage: "flame.fill")
+                    }
+                    if let month = bestMonth {
+                        statCard(
+                            title: "أفضل شهر — \(Self.monthYearFormatter.string(from: month.month))",
+                            value: "\(month.count) حلقة",
+                            systemImage: "calendar.badge.checkmark")
+                    }
+                    if let start = trackingStart {
+                        statCard(
+                            title: "يوم من التتبع — بدأت \(Self.dateFormatter.string(from: start.firstDay))",
+                            value: "\(start.days)",
+                            systemImage: "hourglass")
+                    }
+                    statCard(
+                        title: "يوم نشط — بمتوسط \(String(format: "%.1f", Double(activityEvents.count) / Double(max(1, watchedDays.count)))) حلقة باليوم النشط",
+                        value: "\(watchedDays.count)",
+                        systemImage: "bolt.fill")
+                }
+            }
+
+            Text("الأرقام من سجل مشاهدتك الحقيقي فقط، والمستورد تاريخيًا ما يدخل فيها.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(
+            LinearGradient(
+                colors: [Color.accentColor.opacity(0.14), Color.secondary.opacity(0.08)],
+                startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 20))
     }
 
     // MARK: - Streaks
