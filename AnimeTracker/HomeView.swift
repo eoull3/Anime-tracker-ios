@@ -309,6 +309,9 @@ struct HomeView: View {
                         if watchStreak > 0 {
                             streakBanner
                         }
+                        if store.isHomeSectionVisible("tonight") {
+                            TonightPlanSection()
+                        }
                         weeklySection
                         if store.isHomeSectionVisible("recommendations"),
                            !store.recommendations.isEmpty || store.recommendationsLoading {
@@ -714,6 +717,7 @@ struct HomeView: View {
     private static let sectionOptions: [SectionOption] = [
         SectionOption(id: "stats", title: "الإحصائيات", icon: "chart.bar.fill"),
         SectionOption(id: "continue", title: "أكمل المشاهدة", icon: "play.circle.fill"),
+        SectionOption(id: "tonight", title: "خطة الليلة", icon: "moon.stars.fill"),
         SectionOption(id: "recommendations", title: "مقترح لك", icon: "sparkles"),
         SectionOption(id: "trending", title: "رائج هالموسم", icon: "flame.fill"),
         SectionOption(id: "popular", title: "الأكثر شعبية", icon: "chart.line.uptrend.xyaxis"),
