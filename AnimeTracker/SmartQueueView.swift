@@ -231,3 +231,241 @@ struct SmartQueueSection: View {
         .cornerRadius(16)
     }
 }
+
+
+// MARK: - «خطة الليلة» time-budget plan (Nexep 5.0)
+//
+// The smart queue above answers "what next?"; this answers
+// "I have N minutes tonight — what exactly do I watch?".
+// It packs already-aired, unwatched episodes from the ranked
+// queue into the chosen budget (30/60/90/120 minutes, saved),
+// round-robin so one long backlog does not eat the whole
+// night, and shows the total time and the approximate finish
+// time. Unknown runtimes count as 24 minutes and are marked
+// with «~». Episodes beyond the next one are only planned
+// when the aired/total count is actually known, so the plan
+// never invents an episode that may not exist yet.
+
+struct TonightPlanItem: Identifiable {
+    let entry: AnimeEntry
+    let episode: Int
+    let minutes: Int
+    let estimated: Bool
+    let reason: String
+    var id: String { "\(entry.id.uuidString)-\(episode)" }
+}
+
+enum TonightPlan {
+    static let budgets = [30, 60, 90, 120]
+    static let defaultMinutes = 24
+
+    /// Highest episode number we may plan for an entry: the
+    /// last aired one when known, else the known total, else
+    /// just the next episode (ongoing show, unknown count).
+    private static func planningCap(for item: SmartQueueItem) -> Int {
+        if let lastAired = item.entry.lastEpisodeNumber, lastAired > 0 {
+            return lastAired
+        }
+        if item.entry.totalEpisodes > 0 {
+            return item.entry.totalEpisodes
+        }
+        return item.episode
+    }
+
+    @MainActor
+    static func build(store: Store, budget: Int, rotation: Int) -> [TonightPlanItem] {
+        var ranked = SmartQueue.items(store: store, limit: 12)
+        guard !ranked.isEmpty else { return [] }
+        if rotation > 0 {
+            let shift = rotation % ranked.count
+            if shift > 0 {
+                ranked = Array(ranked[shift...]) + Array(ranked[..<shift])
+            }
+        }
+
+        var nextByEntry: [UUID: Int] = [:]
+        var plan: [TonightPlanItem] = []
+        var used = 0
+        var addedInPass = true
+        while addedInPass {
+            addedInPass = false
+            for item in ranked {
+                let episode = nextByEntry[item.entry.id] ?? item.episode
+                guard episode <= planningCap(for: item) else { continue }
+                guard !item.entry.watchedSet.contains(episode) else {
+                    // Watched out of order: step past it and keep
+                    // scanning (the cap above bounds this loop).
+                    nextByEntry[item.entry.id] = episode + 1
+                    addedInPass = true
+                    continue
+                }
+                let known = item.entry.episodeRuntimeMinutes
+                let minutes = (known != nil && known! > 0) ? known! : defaultMinutes
+                guard used + minutes <= budget else { continue }
+                plan.append(TonightPlanItem(
+                    entry: item.entry,
+                    episode: episode,
+                    minutes: minutes,
+                    estimated: known == nil || known! <= 0,
+                    reason: episode == item.episode
+                        ? item.reason
+                        : "تكملة مباشرة بعد الحلقة اللي قبلها"))
+                used += minutes
+                nextByEntry[item.entry.id] = episode + 1
+                addedInPass = true
+            }
+        }
+        return plan
+    }
+}
+
+struct TonightPlanSection: View {
+    @EnvironmentObject private var store: Store
+    @AppStorage("tonightPlanBudget") private var budget = 60
+    @State private var rotation = 0
+
+    private var plan: [TonightPlanItem] {
+        TonightPlan.build(store: store, budget: budget, rotation: rotation)
+    }
+
+    var body: some View {
+        let items = plan
+        let total = items.reduce(0) { $0 + $1.minutes }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("خطة الليلة", systemImage: "moon.stars.fill")
+                    .font(.title3.bold())
+                Spacer()
+                if items.count > 1 {
+                    Button {
+                        rotation += 1
+                    } label: {
+                        Label("بدّل الخطة", systemImage: "shuffle")
+                            .font(.caption.bold())
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("تبديل خطة الليلة بخطة ثانية")
+                }
+            }
+
+            HStack(spacing: 8) {
+                Text("عندي")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(.secondary)
+                ForEach(TonightPlan.budgets, id: \.self) { option in
+                    Button {
+                        budget = option
+                    } label: {
+                        Text(option == 60 ? "ساعة"
+                             : option == 120 ? "ساعتين"
+                             : "\(option) دقيقة")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(
+                                budget == option
+                                    ? Color.accentColor
+                                    : Color.secondary.opacity(0.14),
+                                in: Capsule())
+                            .foregroundColor(budget == option ? .white : .primary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("خطة \(option) دقيقة")
+                    .accessibilityAddTraits(budget == option ? .isSelected : [])
+                }
+                Spacer()
+            }
+
+            if items.isEmpty {
+                Text("ما فيه حلقة نازلة وجاهزة تناسب وقتك الليلة — جرّب وقتًا أطول، أو كل اللي تتابعه مخلص أو حلقته لسى ما نزلت.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "clock.fill")
+                        .foregroundColor(Color.accentColor)
+                    Text("\(items.count) حلقة • \(total) دقيقة من \(budget)")
+                        .font(.subheadline.weight(.semibold))
+                    Text("• تخلص تقريبًا \(finishText(total: total))")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                }
+                ProgressView(value: Double(total), total: Double(max(budget, 1)))
+                    .tint(Color.accentColor)
+                    .accessibilityLabel("الخطة تملأ \(total) من \(budget) دقيقة")
+
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    planRow(index: index, item: item)
+                }
+            }
+        }
+        .padding(16)
+        .nexepCard()
+    }
+
+    private func finishText(total: Int) -> String {
+        let finish = Date().addingTimeInterval(TimeInterval(total * 60))
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.dateFormat = "h:mm a"
+        return formatter.string(from: finish)
+    }
+
+    private func planRow(index: Int, item: TonightPlanItem) -> some View {
+        let pair = StremioDeepLink.seasonEpisode(
+            forAbsolute: item.episode, in: item.entry.seasons)
+        return HStack(spacing: 12) {
+            Text("\(index + 1)")
+                .font(.headline.bold())
+                .foregroundColor(.white)
+                .frame(width: 28, height: 28)
+                .background(Color.accentColor, in: Circle())
+            NavigationLink {
+                EntryDetailView(entry: item.entry)
+            } label: {
+                HStack(spacing: 12) {
+                    AnimePosterView(entry: item.entry, width: 44, height: 62)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.entry.preferredTitle(language: store.titleLanguage))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.primary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Text("S\(pair.season) E\(pair.episode) • \(item.estimated ? "~" : "")\(item.minutes) دقيقة")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(Color.accentColor)
+                        Text(item.reason)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            VStack(spacing: 8) {
+                StremioEpisodePlayButton(
+                    entry: item.entry,
+                    season: pair.season,
+                    episodeInSeason: pair.episode,
+                    absolute: item.episode)
+                Button {
+                    store.toggleEpisode(item.entry, episode: item.episode)
+                } label: {
+                    Image(systemName: "checkmark.circle")
+                        .font(.title3)
+                }
+                .buttonStyle(.plain)
+                .foregroundColor(.green)
+                .accessibilityLabel("تعليم الحلقة \(item.episode) كمشاهدة")
+            }
+        }
+        .padding(10)
+        .background(Color.accentColor.opacity(0.07))
+        .cornerRadius(16)
+    }
+}
