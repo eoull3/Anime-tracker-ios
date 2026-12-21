@@ -312,6 +312,9 @@ struct HomeView: View {
                         if store.isHomeSectionVisible("tonight") {
                             TonightPlanSection()
                         }
+                        if store.isHomeSectionVisible("mood") {
+                            MoodTonightSection()
+                        }
                         weeklySection
                         if store.isHomeSectionVisible("recommendations"),
                            !store.recommendations.isEmpty || store.recommendationsLoading {
@@ -718,6 +721,7 @@ struct HomeView: View {
         SectionOption(id: "stats", title: "الإحصائيات", icon: "chart.bar.fill"),
         SectionOption(id: "continue", title: "أكمل المشاهدة", icon: "play.circle.fill"),
         SectionOption(id: "tonight", title: "خطة الليلة", icon: "moon.stars.fill"),
+        SectionOption(id: "mood", title: "مزاج الليلة", icon: "theatermasks.fill"),
         SectionOption(id: "recommendations", title: "مقترح لك", icon: "sparkles"),
         SectionOption(id: "trending", title: "رائج هالموسم", icon: "flame.fill"),
         SectionOption(id: "popular", title: "الأكثر شعبية", icon: "chart.line.uptrend.xyaxis"),
@@ -1833,5 +1837,222 @@ private struct HomeDiscoverPreviewView: View {
             ), isPreview: true)
             .environmentObject(store)
         }
+    }
+}
+
+// MARK: - «مزاج الليلة» mood picks (Nexep 5.1)
+//
+// «خطة الليلة» answers "I have N minutes"; this answers
+// "what fits my mood right now?". It only picks from the
+// user's own list (watching / planned / paused, never
+// finished or dropped), matching the stored genres — Arabic
+// TMDB names and English AniList names alike — so it never
+// recommends something he does not already have, and never
+// claims an episode has aired. The chosen mood is saved.
+
+private struct MoodPick: Identifiable {
+    let entry: AnimeEntry
+    let matchedGenres: [String]
+    let score: Double
+    var id: UUID { entry.id }
+}
+
+private struct MoodOption: Identifiable {
+    let id: String
+    let title: String
+    let systemImage: String
+    let keywords: [String]
+}
+
+struct MoodTonightSection: View {
+    @EnvironmentObject private var store: Store
+    @AppStorage("nexep.moodTonight") private var moodId = "hype"
+    @State private var rotation = 0
+
+    private static let moods: [MoodOption] = [
+        MoodOption(id: "hype", title: "حماس", systemImage: "flame.fill",
+                   keywords: ["أكشن", "مغامرة", "حرب", "رياض",
+                              "action", "adventure", "war", "sports"]),
+        MoodOption(id: "laugh", title: "ضحك", systemImage: "face.smiling.fill",
+                   keywords: ["كوميد", "comedy"]),
+        MoodOption(id: "calm", title: "هدوء", systemImage: "leaf.fill",
+                   keywords: ["شريحة", "يومي", "slice of life", "iyashikei"]),
+        MoodOption(id: "mystery", title: "غموض وتوتر", systemImage: "eye.fill",
+                   keywords: ["غموض", "إثارة", "جريمة", "نفسي", "رعب",
+                              "mystery", "thriller", "crime",
+                              "psychological", "horror"]),
+        MoodOption(id: "feels", title: "مشاعر", systemImage: "heart.fill",
+                   keywords: ["دراما", "رومانس", "drama", "romance"]),
+        MoodOption(id: "worlds", title: "عوالم ثانية", systemImage: "sparkles",
+                   keywords: ["خيال", "فانتازيا", "fantasy", "sci-fi",
+                              "science fiction", "supernatural"])
+    ]
+
+    private var mood: MoodOption {
+        Self.moods.first { $0.id == moodId } ?? Self.moods[0]
+    }
+
+    private var picks: [MoodPick] {
+        let keywords = mood.keywords
+        var result: [MoodPick] = []
+        for entry in store.visibleEntries
+        where entry.status == .watching || entry.status == .plan
+            || entry.status == .paused {
+            guard !entry.isFinished else { continue }
+            let matched = entry.genres.filter { genre in
+                let key = genre.lowercased()
+                return keywords.contains { key.contains($0) }
+            }
+            guard !matched.isEmpty else { continue }
+            var score = Double(matched.count) * 10
+            if entry.favorite { score += 3 }
+            if entry.rating > 0 { score += entry.rating / 2 }
+            switch entry.status {
+            case .watching: score += 2
+            case .plan: score += 1
+            default: break
+            }
+            result.append(MoodPick(entry: entry, matchedGenres: matched,
+                                   score: score))
+        }
+        return result.sorted {
+            if $0.score != $1.score { return $0.score > $1.score }
+            return $0.entry.title.localizedCaseInsensitiveCompare($1.entry.title)
+                == .orderedAscending
+        }
+    }
+
+    private var shownPicks: [MoodPick] {
+        let all = picks
+        guard all.count > 3 else { return all }
+        let shift = rotation % all.count
+        let rotated = shift == 0 ? all
+            : Array(all[shift...]) + Array(all[..<shift])
+        return Array(rotated.prefix(3))
+    }
+
+    var body: some View {
+        let all = picks
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("مزاج الليلة", systemImage: "theatermasks.fill")
+                    .font(.title3.bold())
+                Spacer()
+                if all.count > 3 {
+                    Button {
+                        rotation += 1
+                    } label: {
+                        Label("بدّل", systemImage: "shuffle")
+                            .font(.caption.bold())
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("تبديل اقتراحات المزاج")
+                }
+            }
+
+            Text("وش مزاجك الحين؟ نرشّح لك من قائمتك أنت، مو من برا.")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Self.moods) { option in
+                        Button {
+                            moodId = option.id
+                            rotation = 0
+                        } label: {
+                            Label(option.title, systemImage: option.systemImage)
+                                .font(.caption.bold())
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(
+                                    moodId == option.id
+                                        ? Color.accentColor
+                                        : Color.secondary.opacity(0.14),
+                                    in: Capsule())
+                                .foregroundColor(moodId == option.id ? .white : .primary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("مزاج \(option.title)")
+                        .accessibilityAddTraits(moodId == option.id ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            if all.isEmpty {
+                Text("ما عندك في قائمتك (أشاهده/مخطط/متوقف) عمل يناسب مزاج «\(mood.title)» بأنواعه المسجلة — جرّب مزاجًا ثانيًا.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("\(all.count) عمل من قائمتك يناسب «\(mood.title)»")
+                    .font(.caption.bold())
+                    .foregroundColor(Color.accentColor)
+                ForEach(shownPicks) { pick in
+                    pickRow(pick)
+                }
+            }
+        }
+        .padding(16)
+        .nexepCard()
+    }
+
+    private func statusText(for entry: AnimeEntry) -> String {
+        switch entry.status {
+        case .watching:
+            if let next = entry.nextEpisodeToWatch {
+                return "تكمل من الحلقة \(next)"
+            }
+            return "تشاهده الآن"
+        case .paused:
+            if let next = entry.nextEpisodeToWatch, entry.watchedEpisodes > 0 {
+                return "متوقف — ترجع للحلقة \(next)"
+            }
+            return "متوقف مؤقتًا"
+        case .plan:
+            return entry.isMovie ? "فيلم في مخططك" : "في مخططك، لسى ما بدأته"
+        default:
+            return entry.status.label
+        }
+    }
+
+    private func pickRow(_ pick: MoodPick) -> some View {
+        NavigationLink {
+            EntryDetailView(entry: pick.entry)
+        } label: {
+            HStack(spacing: 12) {
+                AnimePosterView(entry: pick.entry, width: 48, height: 68)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(pick.entry.preferredTitle(language: store.titleLanguage))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(statusText(for: pick.entry))
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Color.accentColor)
+                    Text("يناسب مزاجك عشان: \(pick.matchedGenres.joined(separator: "، "))")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer()
+                if pick.entry.favorite {
+                    Image(systemName: "heart.fill")
+                        .foregroundColor(.pink)
+                        .accessibilityLabel("من مفضلتك")
+                }
+                Image(systemName: "chevron.left")
+                    .font(.caption.bold())
+                    .foregroundColor(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(10)
+        .background(Color.accentColor.opacity(0.07))
+        .cornerRadius(16)
     }
 }
