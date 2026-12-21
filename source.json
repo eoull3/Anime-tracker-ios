@@ -15,6 +15,15 @@
       "tintColor": "7C3AED",
       "versions": [
         {
+          "version": "5.1",
+          "buildVersion": "36",
+          "date": "2026-12-21",
+          "localizedDescription": "«مزاج الليلة» في الرئيسية: اختر مزاجك (حماس، ضحك، هدوء، غموض وتوتر، مشاعر، عوالم ثانية) ويرشّح لك Nexep أعمالًا من قائمتك أنت — اللي تشاهده أو مخطط له أو متوقف عنه — تناسب مزاجك بأنواعها، مع سبب الترشيح وزر تبديل وعدّاد كم عمل يناسبك. اختيار مزاجك ينحفظ، والقسم قابل للإخفاء من تخصيص الرئيسية.",
+          "downloadURL": "https://github.com/eoull3/Anime-tracker-ios/releases/download/v5.1/AnimeTracker-unsigned.ipa",
+          "size": 3639290,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "5.0",
           "buildVersion": "35",
           "date": "2026-12-21",
